@@ -275,3 +275,26 @@ as $$
   where not exists (select 1 from public.feed_items f where f.article_id = a.id);
 $$;
 revoke execute on function public.cleanup_old_items(integer) from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Cấp quyền cho Data API (không dựa vào quyền mặc định của project).
+-- Row Level Security ở trên vẫn quyết định mỗi người thấy hàng nào.
+-- ---------------------------------------------------------------------------
+grant usage on schema public to anon, authenticated, service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant execute on all functions in schema public to service_role;
+
+grant select on public.profiles to authenticated;
+grant select, insert, update, delete on public.sources to authenticated;
+grant select on public.articles to authenticated;
+grant select, delete on public.feed_items to authenticated;
+grant update (is_read, read_at, saved) on public.feed_items to authenticated;
+grant select on public.my_feed to authenticated;
+
+revoke execute on all functions in schema public from public, anon;
+grant execute on function public.filtered_feed(text, uuid, text, timestamptz, timestamptz, text, boolean) to authenticated;
+grant execute on function public.feed_stats(text, uuid, text, timestamptz, timestamptz, text, boolean) to authenticated;
+grant execute on function public.mark_filtered_read(text, uuid, text, timestamptz, timestamptz, text, boolean) to authenticated;
+grant execute on function public.source_stats() to authenticated;
+grant execute on function public.is_admin() to authenticated;
