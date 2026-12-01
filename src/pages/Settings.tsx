@@ -18,7 +18,7 @@ export default function Settings({ me }: { me: Me | null }) {
       <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <h2>API key Claude</h2>
         <p className="muted" style={{ margin: 0 }}>
-          Phần AI (tóm tắt, dịch, gom nhóm) sẽ có ở bước tiếp theo. Khi đó bạn sẽ cài API key của mình tại đây.
+          API key và các kỹ năng AI nằm ở tab <a href="#/ai/key">Xử lý AI → API key</a>.
         </p>
       </section>
       {me?.is_admin && <UserAdmin />}

@@ -226,3 +226,128 @@ export const adminUsers = {
   reset: (user_id: string) => invoke<{ email: string; password: string }>("admin-users", { action: "reset", user_id }),
   remove: (user_id: string) => invoke("admin-users", { action: "delete", user_id }),
 };
+
+// ---------------------------------------------------------------- AI
+export const AI_MODELS = [
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5", note: "Chất lượng cao nhất", price: "4 / 20 USD mỗi 1 triệu token (vào / ra)" },
+  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", note: "Cân bằng giữa chất lượng và giá", price: "2 / 10 USD mỗi 1 triệu token" },
+  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", note: "Rẻ và nhanh nhất", price: "0,10 / 0,50 USD mỗi 1 triệu token" },
+] as const;
+export type AiModel = (typeof AI_MODELS)[number]["id"];
+
+export interface AiSettings {
+  key_last4: string | null;
+  key_saved_at: string | null;
+  model: AiModel;
+  monthly_limit_usd: number | null;
+}
+
+export interface Skill {
+  id: string;
+  name: string;
+  instructions: string;
+  sort: number;
+}
+
+export interface AiResult {
+  id: number;
+  article_id: number | null;
+  source_name: string | null;
+  title: string;
+  url: string;
+  skill_id: string | null;
+  skill_name: string;
+  output: string | null;
+  status: "done" | "error";
+  error: string | null;
+  model: string | null;
+  cost_usd: number | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+export async function getAiSettings(): Promise<AiSettings> {
+  const row = check(await supabase.from("ai_settings").select("key_last4,key_saved_at,model,monthly_limit_usd").maybeSingle());
+  return (row as AiSettings | null) ?? { key_last4: null, key_saved_at: null, model: "claude-opus-5-5", monthly_limit_usd: null };
+}
+
+export async function saveAiPrefs(p: { model: AiModel; monthly_limit_usd: number | null }) {
+  const { data: u } = await supabase.auth.getUser();
+  check(
+    await supabase
+      .from("ai_settings")
+      .upsert({ user_id: u.user!.id, ...p, updated_at: new Date().toISOString() }, { onConflict: "user_id" }),
+  );
+}
+
+export const aiKey = {
+  save: (key: string) => invoke<{ ok: true; last4: string }>("ai", { action: "set_key", key }),
+  remove: () => invoke("ai", { action: "delete_key" }),
+};
+
+export async function aiMonthUsage(): Promise<{ runs: number; cost_usd: number }> {
+  return check(await supabase.rpc("ai_month_usage")) as { runs: number; cost_usd: number };
+}
+
+export async function runSkillOn(skillId: string, item: Pick<FeedItem, "source_id" | "article_id">) {
+  return invoke<{ result: AiResult | null; error?: string }>("ai", {
+    action: "run",
+    skill_id: skillId,
+    source_id: item.source_id,
+    article_id: item.article_id,
+  });
+}
+
+export async function listSkills(): Promise<Skill[]> {
+  return check(await supabase.from("skills").select("id,name,instructions,sort").order("sort").order("created_at")) as Skill[];
+}
+
+export async function saveSkill(s: { id?: string; name: string; instructions: string; sort?: number }) {
+  if (s.id) check(await supabase.from("skills").update({ name: s.name, instructions: s.instructions }).eq("id", s.id));
+  else check(await supabase.from("skills").insert({ name: s.name, instructions: s.instructions, sort: s.sort ?? 99 }));
+}
+
+export async function deleteSkill(id: string) {
+  check(await supabase.from("skills").delete().eq("id", id));
+}
+
+export async function listResults(opts: { status: "all" | "unread" | "read"; skillId: string; limit: number }): Promise<AiResult[]> {
+  let q = supabase.from("ai_results").select("*").order("created_at", { ascending: false }).limit(opts.limit);
+  if (opts.status === "unread") q = q.eq("is_read", false);
+  if (opts.status === "read") q = q.eq("is_read", true);
+  if (opts.skillId) q = q.eq("skill_id", opts.skillId);
+  return check(await q) as AiResult[];
+}
+
+export async function unreadResultCount(): Promise<number> {
+  const { count, error } = await supabase.from("ai_results").select("id", { count: "exact", head: true }).eq("is_read", false);
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+}
+
+export async function setResultsRead(ids: number[], read: boolean) {
+  if (ids.length) check(await supabase.from("ai_results").update({ is_read: read }).in("id", ids));
+}
+
+export async function deleteResults(ids: number[]) {
+  if (ids.length) check(await supabase.from("ai_results").delete().in("id", ids));
+}
+
+export async function deleteReadResults(): Promise<void> {
+  check(await supabase.from("ai_results").delete().eq("is_read", true));
+}
+
+/** Các kỹ năng đã chạy cho mỗi bài (để hiện nhãn trên danh sách tin đã lưu). */
+export async function resultSkillsByArticle(articleIds: number[]): Promise<Map<number, string[]>> {
+  const map = new Map<number, string[]>();
+  if (!articleIds.length) return map;
+  const rows = check(
+    await supabase.from("ai_results").select("article_id,skill_name").eq("status", "done").in("article_id", articleIds),
+  ) as { article_id: number; skill_name: string }[];
+  for (const r of rows) map.set(r.article_id, [...new Set([...(map.get(r.article_id) ?? []), r.skill_name])]);
+  return map;
+}
+
+export async function setSavedMany(items: Pick<FeedItem, "source_id" | "article_id">[], saved: boolean) {
+  await Promise.all(items.map((it) => setSaved(it, saved)));
+}

@@ -312,3 +312,36 @@ export function extractArticleLinks(html: string, baseUrl: string, max = 60): Pa
     published_at: null,
   }));
 }
+
+// ---------------------------------------------------------------------------
+// Lấy nội dung chính của một bài báo (để đưa cho AI)
+// ---------------------------------------------------------------------------
+
+const MAX_ARTICLE_CHARS = 30000;
+
+export function extractArticleText(html: string): { text: string; truncated: boolean } {
+  let h = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form|figure|iframe)\b[\s\S]*?<\/\1>/gi, " ");
+
+  // Ưu tiên khối <article> dài nhất, nếu có.
+  const articles = [...h.matchAll(/<article\b[\s\S]*?<\/article>/gi)].map((m) => m[0]);
+  if (articles.length) {
+    const longest = articles.sort((a, b) => b.length - a.length)[0];
+    if (stripHtml(longest, 1e9).length > 400) h = longest;
+  }
+
+  const paras: string[] = [];
+  for (const m of h.matchAll(/<(p|h2|h3|li|blockquote)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    const t = stripHtml(m[2], 1e9);
+    if (t.length >= 30 || (m[1].toLowerCase().startsWith("h") && t.length >= 8)) paras.push(t);
+  }
+  // Bỏ đoạn trùng (menu, chia sẻ…) xuất hiện nhiều lần.
+  const seen = new Set<string>();
+  let text = paras.filter((p) => (seen.has(p) ? false : (seen.add(p), true))).join("\n\n");
+  if (text.length < 200) text = stripHtml(h, 1e9);
+
+  const truncated = text.length > MAX_ARTICLE_CHARS;
+  if (truncated) text = text.slice(0, MAX_ARTICLE_CHARS).replace(/\s+\S*$/, "");
+  return { text, truncated };
+}

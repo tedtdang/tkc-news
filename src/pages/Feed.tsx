@@ -8,6 +8,7 @@ import {
   scan,
   setRead,
   setSaved,
+  setSavedMany,
   type FeedFilters,
   type FeedItem,
   type FeedStats,
@@ -28,7 +29,9 @@ export default function Feed() {
   const [hasMore, setHasMore] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const reqId = useRef(0);
+  const keyOf = (it: FeedItem) => `${it.source_id}:${it.article_id}`;
 
   const topics = useMemo(
     () => [...new Set(sources.map((s) => s.topic).filter((t): t is string => !!t))].sort((a, b) => a.localeCompare(b, "vi")),
@@ -127,6 +130,20 @@ export default function Feed() {
       refreshStats();
     } catch (e) {
       setItems((xs) => xs.map((x) => (x.article_id === it.article_id && x.source_id === it.source_id ? it : x)));
+      setNotice({ kind: "err", text: (e as Error).message });
+    }
+  }
+
+  async function moveToAi() {
+    const chosen = items.filter((i) => picked.has(keyOf(i)));
+    if (!chosen.length) return;
+    try {
+      await setSavedMany(chosen, true);
+      setItems((xs) => xs.map((x) => (picked.has(keyOf(x)) ? { ...x, saved: true } : x)));
+      setPicked(new Set());
+      refreshStats();
+      setNotice({ kind: "ok", text: `Đã chuyển ${chosen.length} tin sang Xử lý AI.` });
+    } catch (e) {
       setNotice({ kind: "err", text: (e as Error).message });
     }
   }
@@ -273,9 +290,27 @@ export default function Feed() {
           <b>Hiển thị {formatNumber(items.length)}</b>
           {stats && stats.total > items.length && <span className="muted"> / {formatNumber(stats.total)} tin</span>}
         </div>
-        <button className="btn" onClick={markAllRead} disabled={!stats?.unread}>
-          Đánh dấu tất cả đã đọc
-        </button>
+        <div className="row">
+          {picked.size > 0 && (
+            <>
+              <span className="muted">Đã chọn {picked.size}</span>
+              <button className="btn green" onClick={moveToAi}>
+                Chuyển {picked.size} tin sang Xử lý AI
+              </button>
+              <button className="btn" onClick={() => setPicked(new Set())}>
+                Bỏ chọn
+              </button>
+            </>
+          )}
+          {picked.size === 0 && notice?.text.startsWith("Đã chuyển") && (
+            <a className="btn" href="#/ai/saved">
+              Mở Xử lý AI →
+            </a>
+          )}
+          <button className="btn" onClick={markAllRead} disabled={!stats?.unread}>
+            Đánh dấu tất cả đã đọc
+          </button>
+        </div>
       </div>
 
       {!loading && items.length === 0 && (
@@ -298,6 +333,20 @@ export default function Feed() {
         {items.map((it) => (
           <article key={`${it.source_id}-${it.article_id}`} className={`card${it.is_read ? " read" : ""}`}>
             <div className="card-head">
+              <input
+                type="checkbox"
+                className="pick"
+                checked={picked.has(keyOf(it))}
+                aria-label={`Chọn: ${it.title}`}
+                onChange={() =>
+                  setPicked((p) => {
+                    const n = new Set(p);
+                    if (n.has(keyOf(it))) n.delete(keyOf(it));
+                    else n.add(keyOf(it));
+                    return n;
+                  })
+                }
+              />
               <span className="src">{it.source_name}</span>
               <time dateTime={it.ts}>{formatTime(it.ts)}</time>
             </div>
@@ -305,7 +354,7 @@ export default function Feed() {
               {!it.is_read && <span className="tag new">MỚI</span>}
               {it.topic && <span className="tag topic">{it.topic}</span>}
               {it.image_url && <span className="tag">Có ảnh</span>}
-              {it.saved && <span className="tag green">Đã lưu</span>}
+              {it.saved && <span className="tag green">Đã lưu · chờ xử lý AI</span>}
             </div>
             <h3 className="card-title">
               <a href={it.url} target="_blank" rel="noopener noreferrer" onClick={() => !it.is_read && toggleRead(it, true)}>
@@ -319,9 +368,9 @@ export default function Feed() {
               </button>
               <button
                 className={`btn icon${it.saved ? " on" : ""}`}
-                aria-label={it.saved ? "Bỏ lưu" : "Lưu đọc sau"}
+                aria-label={it.saved ? "Bỏ lưu" : "Lưu để xử lý AI"}
                 aria-pressed={it.saved}
-                title={it.saved ? "Bỏ lưu" : "Lưu đọc sau"}
+                title={it.saved ? "Bỏ lưu" : "Lưu để xử lý AI"}
                 onClick={() => toggleSaved(it)}
               >
                 <IconBookmark />

@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { isConfigured, supabase } from "./lib/supabase";
-import { myProfile } from "./lib/api";
+import { myProfile, unreadResultCount } from "./lib/api";
 import Login from "./pages/Login";
 import Feed from "./pages/Feed";
 import Sources from "./pages/Sources";
 import Settings from "./pages/Settings";
+import Ai, { type AiTab } from "./pages/Ai";
 
-type Route = "feed" | "sources" | "settings";
+type Route = { page: "feed" | "sources" | "settings" | "ai"; tab: AiTab };
 
 function readRoute(): Route {
-  const h = window.location.hash.replace(/^#\/?/, "");
-  return h === "sources" || h === "settings" ? h : "feed";
+  const [page, tab] = window.location.hash.replace(/^#\/?/, "").split("/");
+  const aiTab: AiTab = tab === "results" || tab === "skills" || tab === "key" ? tab : "saved";
+  if (page === "sources" || page === "settings" || page === "ai") return { page, tab: aiTab };
+  return { page: "feed", tab: aiTab };
 }
 
 export interface Me {
@@ -23,6 +26,7 @@ export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
   const [route, setRoute] = useState<Route>(readRoute);
+  const [unreadResults, setUnreadResults] = useState(0);
 
   useEffect(() => {
     const onHash = () => setRoute(readRoute());
@@ -45,6 +49,10 @@ export default function App() {
     myProfile()
       .then((p) => setMe(p ?? { email: session.user.email ?? "", is_admin: false }))
       .catch(() => setMe({ email: session.user.email ?? "", is_admin: false }));
+    const refresh = () => unreadResultCount().then(setUnreadResults).catch(() => {});
+    refresh();
+    window.addEventListener("tkc:results-changed", refresh);
+    return () => window.removeEventListener("tkc:results-changed", refresh);
   }, [session]);
 
   if (!isConfigured) {
@@ -63,9 +71,10 @@ export default function App() {
   if (session === undefined) return null;
   if (!session) return <Login />;
 
-  const link = (r: Route, label: string) => (
-    <a href={`#/${r === "feed" ? "" : r}`} aria-current={route === r ? "page" : undefined}>
+  const link = (page: Route["page"], href: string, label: string, badge?: number) => (
+    <a href={href} aria-current={route.page === page ? "page" : undefined}>
       {label}
+      {!!badge && <span className="badge-count" aria-label={`${badge} kết quả chưa đọc`}>{badge}</span>}
     </a>
   );
 
@@ -75,9 +84,10 @@ export default function App() {
         <div className="topbar-inner">
           <div className="brand">TKC News</div>
           <nav className="nav" aria-label="Trang">
-            {link("feed", "Tin tức")}
-            {link("sources", "Kênh nguồn")}
-            {link("settings", "Cài đặt")}
+            {link("feed", "#/", "Tin tức")}
+            {link("sources", "#/sources", "Kênh nguồn")}
+            {link("ai", "#/ai/saved", "Xử lý AI", unreadResults)}
+            {link("settings", "#/settings", "Cài đặt")}
           </nav>
           <div className="spacer" />
           <span className="who">{me?.email ?? session.user.email}</span>
@@ -86,9 +96,10 @@ export default function App() {
           </button>
         </div>
       </header>
-      {route === "feed" && <Feed />}
-      {route === "sources" && <Sources />}
-      {route === "settings" && <Settings me={me} />}
+      {route.page === "feed" && <Feed />}
+      {route.page === "sources" && <Sources />}
+      {route.page === "ai" && <Ai tab={route.tab} />}
+      {route.page === "settings" && <Settings me={me} />}
     </>
   );
 }

@@ -3,7 +3,7 @@
 Web app đọc tin tức cho nhóm nhỏ. Mỗi người tự quản lý danh sách trang báo của mình, bấm nút là app quét tin, đếm số tin theo từng nguồn và ghi nhớ tin nào đã đọc hoặc đã lưu.
 
 **Bước 1 (đã xong):** đăng nhập theo lời mời, kênh nguồn, quét tin, đếm tin, lọc, đánh dấu đã đọc/lưu.
-**Bước 2 (sắp làm):** kỹ năng AI (tóm tắt, dịch…) với API key riêng của mỗi người, tab "Đã xử lý".
+**Bước 2 (đã xong):** tab "Xử lý AI": lưu tin → chạy kỹ năng (tóm tắt, dịch…) bằng API key Claude riêng của mỗi người → xem kết quả theo ngày, đánh dấu đã đọc, xóa.
 **Bước 3:** gom nhóm tin theo tiêu đề.
 
 ## Cấu trúc
@@ -14,6 +14,7 @@ Web app đọc tin tức cho nhóm nhỏ. Mỗi người tự quản lý danh s�
 | `supabase/migrations/` | Cơ sở dữ liệu: bảng, quyền truy cập riêng từng người (Row Level Security), hàm đếm/lọc tin, dọn tin cũ mỗi đêm |
 | `supabase/functions/scan` | Quét tin: tự dò RSS → sitemap → đọc link trên trang |
 | `supabase/functions/admin-users` | Quản trị viên tạo/xóa tài khoản, đặt lại mật khẩu |
+| `supabase/functions/ai` | Lưu API key (mã hóa trong Vault), chạy kỹ năng AI bằng Claude, ghi kết quả |
 | `supabase/functions/bootstrap` | Tạo tài khoản quản trị viên đầu tiên (chỉ khi chưa có ai) |
 | `scripts/setup.mjs` | Cài đặt toàn bộ phần máy chủ lên Supabase bằng một lệnh |
 | `tests/` | Kiểm thử phần đọc RSS/sitemap/HTML |
