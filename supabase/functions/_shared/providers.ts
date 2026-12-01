@@ -206,3 +206,37 @@ export async function runOn(
 }
 
 export { SkillError };
+
+
+// ----------------------------------------------------------------- Gemini nghe video YouTube
+/** Chọn mô hình Gemini để chép lời thoại: ưu tiên dòng "flash" mới nhất (rẻ, nhanh). */
+export function pickGeminiForVideo(models: ModelOption[]): string | null {
+  const ok = models.filter((m) => /gemini/i.test(m.id) && !/(image|tts|live|embedding|aqa|learnlm|gemma)/i.test(m.id));
+  const flash = ok.filter((m) => /flash/i.test(m.id) && !/lite/i.test(m.id));
+  const pool = flash.length ? flash : ok;
+  const ver = (id: string) => Number(id.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] ?? 0);
+  const stable = (id: string) => (/(preview|exp)/i.test(id) ? 0 : 1);
+  return [...pool].sort((a, b) => ver(b.id) - ver(a.id) || stable(b.id) - stable(a.id))[0]?.id ?? null;
+}
+
+/** Nhờ Gemini xem video YouTube (công khai) và chép lại lời nói trong video. */
+export async function geminiTranscribe(key: string, model: string, videoUrl: string, f: Fetch = fetch): Promise<string> {
+  const j = await getJson("google", f, `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST",
+    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{
+        role: "user",
+        parts: [
+          { fileData: { fileUri: videoUrl } },
+          { text: "Chép lại nguyên văn lời nói trong video này, giữ ngôn ngữ gốc. Chỉ trả về lời thoại, không thêm tiêu đề hay bình luận. Nếu video không có lời nói, chỉ trả lời: KHÔNG CÓ LỜI NÓI" },
+        ],
+      }],
+      generationConfig: { maxOutputTokens: 32000, mediaResolution: "MEDIA_RESOLUTION_LOW" },
+    }),
+  });
+  if (j.promptFeedback?.blockReason) throw new SkillError(`Gemini không xem được video này (${j.promptFeedback.blockReason}).`);
+  const text = (j.candidates?.[0]?.content?.parts ?? []).filter((p: any) => !p.thought).map((p: any) => p.text ?? "").join("").trim();
+  if (!text || /^KHÔNG CÓ LỜI NÓI/i.test(text)) throw new SkillError("Video không có lời nói để chép lại.");
+  return text;
+}

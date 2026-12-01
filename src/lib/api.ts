@@ -266,7 +266,7 @@ export const PROVIDERS: { id: Provider; name: string; company: string; keyHint: 
   { id: "anthropic", name: "Claude", company: "Anthropic", keyHint: "sk-ant-…", keyUrl: "https://platform.claude.com/settings/keys",
     steps: "Đăng ký ở platform.claude.com → Billing: nạp tiền → API Keys → Create Key." },
   { id: "google", name: "Gemini", company: "Google", keyHint: "AIza…", keyUrl: "https://aistudio.google.com/apikey",
-    steps: "Đăng nhập Google ở aistudio.google.com → Get API key → Create API key. Có gói miễn phí giới hạn." },
+    steps: "Đăng nhập Google ở aistudio.google.com → Get API key → Create API key. Có gói miễn phí giới hạn. Có key Gemini thì AI nghe được lời thoại video YouTube." },
   { id: "deepseek", name: "DeepSeek", company: "DeepSeek", keyHint: "sk-…", keyUrl: "https://platform.deepseek.com/api_keys",
     steps: "Đăng ký ở platform.deepseek.com → Top up: nạp tiền → API Keys → Create new API key." },
   { id: "openrouter", name: "OpenRouter", company: "nhiều hãng", keyHint: "sk-or-…", keyUrl: "https://openrouter.ai/settings/keys",

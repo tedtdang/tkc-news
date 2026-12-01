@@ -5,7 +5,8 @@
 //   run         – chạy một kỹ năng trên một bài đã lưu, ghi kết quả vào ai_results
 import { defaultFetcher } from "../_shared/collect.ts";
 import { extractArticleText, isYouTube } from "../_shared/parse.ts";
-import { isProvider, listModels, runOn, SkillError, validateKeyFormat, type Provider } from "../_shared/providers.ts";
+import { geminiTranscribe, isProvider, listModels, pickGeminiForVideo, runOn, SkillError, validateKeyFormat, type Provider } from "../_shared/providers.ts";
+import { getTranscript } from "../_shared/youtube.ts";
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
 
 Deno.serve(async (req) => {
@@ -77,7 +78,7 @@ Deno.serve(async (req) => {
         if (!skill) return json({ error: "Không tìm thấy kỹ năng." }, 404);
 
         const { data: item } = await admin.from("feed_items")
-          .select("article_id, sources(name), articles(title,url,summary,published_at)")
+          .select("article_id, sources(name), articles(title,url,summary,published_at,transcript,transcript_source)")
           .eq("user_id", user.id).eq("source_id", String(body.source_id ?? "")).eq("article_id", Number(body.article_id))
           .maybeSingle();
         // deno-lint-ignore no-explicit-any
@@ -89,9 +90,40 @@ Deno.serve(async (req) => {
         // Lấy nội dung bài; nếu trang chặn thì dùng tiêu đề + mô tả có sẵn.
         let text = "";
         let truncated = false;
+        let note = "";
         if (isYouTube(art.url)) {
-          // Video: chỉ có tiêu đề và phần mô tả, không có lời thoại.
-          text = `(Đây là video YouTube. Chỉ có tiêu đề và phần mô tả của video, không có lời nói trong video.)\n\n${art.summary ?? ""}`;
+          // Video: tóm tắt dựa trên lời thoại. Lấy phụ đề YouTube; nếu bị chặn thì nhờ Gemini nghe video.
+          let transcript: string | null = art.transcript ?? null;
+          let tError = "";
+          if (!transcript) {
+            const cap = await getTranscript(art.url, defaultFetcher).catch(() => null);
+            if (cap) {
+              transcript = cap.text;
+              await admin.from("articles").update({ transcript, transcript_source: "captions" }).eq("id", Number(body.article_id));
+            }
+          }
+          if (!transcript) {
+            const gKey = await getKey("google");
+            if (gKey) {
+              try {
+                const gModel = provider === "google" ? settings.model : pickGeminiForVideo(await listModels("google", gKey));
+                if (!gModel) throw new SkillError("Không tìm thấy mô hình Gemini phù hợp.");
+                transcript = await geminiTranscribe(gKey, gModel, art.url);
+                await admin.from("articles").update({ transcript, transcript_source: "gemini" }).eq("id", Number(body.article_id));
+              } catch (e) {
+                tError = e instanceof Error ? e.message : String(e);
+              }
+            }
+          }
+          if (transcript) {
+            truncated = transcript.length > 60000;
+            text = `(Đây là lời thoại của video YouTube.)\n\n${truncated ? transcript.slice(0, 60000) : transcript}\n\nMô tả video: ${art.summary ?? ""}`;
+          } else {
+            text = `(Đây là video YouTube nhưng không lấy được lời thoại. Chỉ có tiêu đề và phần mô tả.)\n\n${art.summary ?? ""}`;
+            note = tError
+              ? `(Tóm tắt từ mô tả video, vì không lấy được lời thoại: ${tError})\n\n`
+              : "(Tóm tắt từ mô tả video, vì YouTube chặn lấy phụ đề. Cài API key Gemini để AI nghe được lời thoại.)\n\n";
+          }
         } else {
           try {
             const page = await defaultFetcher(art.url);
@@ -120,7 +152,7 @@ Deno.serve(async (req) => {
             truncated,
           });
           const { data: row, error } = await admin.from("ai_results")
-            .insert({ ...base, status: "done", output: r.output, model: r.model, input_tokens: r.input_tokens, output_tokens: r.output_tokens, cost_usd: r.cost_usd })
+            .insert({ ...base, status: "done", output: note + r.output, model: r.model, input_tokens: r.input_tokens, output_tokens: r.output_tokens, cost_usd: r.cost_usd })
             .select().single();
           if (error) throw new Error(error.message);
           return json({ result: row });
