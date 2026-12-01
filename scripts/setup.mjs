@@ -51,6 +51,7 @@ const project = projects.find((p) => p.id === ref);
 if (!project) throw new Error(`Không thấy project ${ref}`);
 console.log(`Project: ${project.name} (${ref}), trạng thái ${project.status}`);
 const projectUrl = `https://${ref}.supabase.co`;
+let cronSecret;
 
 // 1. SQL migrations
 await sql(`create schema if not exists tkc_private;
@@ -69,7 +70,6 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
 }
 console.log("✓ Cơ sở dữ liệu đã cập nhật");
 
-let cronSecret;
 async function ensureVaultSecrets() {
   if (cronSecret) return;
   const existing = await sql("select name from vault.secrets where name in ('project_url','cron_secret')");
@@ -96,7 +96,7 @@ console.log("✓ Tắt tự đăng ký");
 
 // 4. Edge Functions
 for (const fn of ["scan", "bootstrap", "admin-users"]) {
-  execFileSync("npx", ["supabase", "functions", "deploy", fn, "--project-ref", ref, "--use-api"], {
+  execFileSync("npx", ["supabase", "functions", "deploy", fn, "--project-ref", ref, "--use-api", "--yes"], {
     cwd: root,
     stdio: "inherit",
     env: { ...process.env, SUPABASE_ACCESS_TOKEN: token },
