@@ -385,3 +385,10 @@ export async function resultSkillsByArticle(articleIds: number[]): Promise<Map<n
 export async function setSavedMany(items: Pick<FeedItem, "source_id" | "article_id">[], saved: boolean) {
   await Promise.all(items.map((it) => setSaved(it, saved)));
 }
+
+/** Lưu thứ tự kỹ năng theo danh sách id (từ trên xuống). */
+export async function reorderSkills(ids: string[]) {
+  const results = await Promise.all(ids.map((id, i) => supabase.from("skills").update({ sort: i + 1 }).eq("id", id)));
+  const failed = results.find((r) => r.error);
+  if (failed?.error) throw new Error(failed.error.message);
+}

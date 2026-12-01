@@ -6,6 +6,7 @@ import {
   deleteReadResults,
   deleteResults,
   deleteSkill,
+  reorderSkills,
   emptyFilters,
   getAiSettings,
   listFeed,
@@ -486,6 +487,41 @@ function SkillsTab({ skills, reload }: { skills: Skill[]; reload: () => void }) 
   const [name, setName] = useState("");
   const [instructions, setInstructions] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [order, setOrder] = useState<Skill[]>(skills);
+  const [dragId, setDragId] = useState<string | null>(null);
+  useEffect(() => setOrder(skills), [skills]);
+
+  async function applyOrder(next: Skill[]) {
+    const prev = order;
+    setOrder(next);
+    try {
+      await reorderSkills(next.map((s) => s.id));
+      reload();
+    } catch (e) {
+      setOrder(prev);
+      setError((e as Error).message);
+    }
+  }
+
+  function move(index: number, delta: number) {
+    const to = index + delta;
+    if (to < 0 || to >= order.length) return;
+    const next = [...order];
+    const [item] = next.splice(index, 1);
+    next.splice(to, 0, item);
+    applyOrder(next);
+  }
+
+  function dropOn(targetId: string) {
+    if (!dragId || dragId === targetId) return;
+    const next = order.filter((s) => s.id !== dragId);
+    const at = next.findIndex((s) => s.id === targetId);
+    const from = order.findIndex((s) => s.id === dragId);
+    const to = order.findIndex((s) => s.id === targetId);
+    next.splice(from < to ? at + 1 : at, 0, order[from]);
+    setDragId(null);
+    applyOrder(next);
+  }
 
   function open(s: Skill | null) {
     setEditing(s ? s.id : "new");
@@ -501,7 +537,7 @@ function SkillsTab({ skills, reload }: { skills: Skill[]; reload: () => void }) 
         id: editing === "new" ? undefined : editing!,
         name: name.trim(),
         instructions: instructions.trim(),
-        sort: skills.length + 1,
+        sort: Math.max(0, ...skills.map((x) => x.sort)) + 1,
       });
       setEditing(null);
       reload();
@@ -549,7 +585,7 @@ function SkillsTab({ skills, reload }: { skills: Skill[]; reload: () => void }) 
     <>
       <div className="row between">
         <p className="muted" style={{ margin: 0 }}>
-          Mỗi kỹ năng là một cách AI giúp bạn đọc tin. Bạn tự viết hướng dẫn bằng tiếng Việt.
+          Mỗi kỹ năng là một cách AI giúp bạn đọc tin. Kéo thả hoặc bấm ↑ ↓ để đổi thứ tự; kỹ năng đầu tiên được chọn sẵn khi chạy.
         </p>
         <button className="btn primary" onClick={() => open(null)}>
           + Tạo kỹ năng mới
@@ -557,18 +593,45 @@ function SkillsTab({ skills, reload }: { skills: Skill[]; reload: () => void }) 
       </div>
       {editing === "new" && form}
       <section className="cards" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}>
-        {skills.map((s) =>
+        {order.map((s, i) =>
           editing === s.id ? (
             <div key={s.id} style={{ gridColumn: "1 / -1" }}>
               {form}
             </div>
           ) : (
-            <article key={s.id} className="card">
-              <h3 className="card-title">{s.name}</h3>
+            <article
+              key={s.id}
+              className={`card skill${dragId === s.id ? " dragging" : ""}`}
+              draggable
+              onDragStart={(e) => {
+                setDragId(s.id);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragEnd={() => setDragId(null)}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                dropOn(s.id);
+              }}
+            >
+              <div className="row" style={{ gap: 10, flexWrap: "nowrap" }}>
+                <span className="skill-num" aria-hidden="true">{i + 1}</span>
+                <h3 className="card-title" style={{ flex: 1 }}>{s.name}</h3>
+                <span className="grip" aria-hidden="true" title="Kéo để đổi thứ tự">⋮⋮</span>
+              </div>
               <p className="output" style={{ margin: 0, color: "var(--text-2)", fontSize: 13 }}>
                 {s.instructions}
               </p>
               <div className="card-foot">
+                <button className="btn icon" aria-label={`Đưa “${s.name}” lên trên`} title="Lên trên" disabled={i === 0} onClick={() => move(i, -1)}>
+                  ↑
+                </button>
+                <button className="btn icon" aria-label={`Đưa “${s.name}” xuống dưới`} title="Xuống dưới" disabled={i === order.length - 1} onClick={() => move(i, 1)}>
+                  ↓
+                </button>
                 <span className="spacer" />
                 <button className="btn sm" onClick={() => open(s)}>
                   Sửa

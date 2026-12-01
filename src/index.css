@@ -225,3 +225,8 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 .model-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; max-height: 420px; overflow-y: auto; padding: 2px; }
 .model-list .model > span { min-width: 0; }
 .model-list .model .small { overflow-wrap: anywhere; }
+.card.skill { cursor: grab; }
+.card.skill.dragging { opacity: 0.45; border-style: dashed; }
+.skill-num { min-width: 26px; height: 26px; border-radius: 8px; background: var(--blue-bg); color: #7cc0ff; font-weight: 800; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; }
+.grip { color: #6b6b73; letter-spacing: -2px; font-weight: 800; user-select: none; }
+.btn.icon:disabled { opacity: 0.35; cursor: default; }
