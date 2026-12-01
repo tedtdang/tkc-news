@@ -4,7 +4,7 @@
 //   models      – danh sách mô hình của một hãng (dùng key đã lưu)
 //   run         – chạy một kỹ năng trên một bài đã lưu, ghi kết quả vào ai_results
 import { defaultFetcher } from "../_shared/collect.ts";
-import { extractArticleText, isYouTube } from "../_shared/parse.ts";
+import { extractArticleText, isSocial, isYouTube } from "../_shared/parse.ts";
 import { geminiTranscribe, isProvider, listModels, pickGeminiForVideo, runOn, SkillError, validateKeyFormat, type Provider } from "../_shared/providers.ts";
 import { getTranscript } from "../_shared/youtube.ts";
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
@@ -124,6 +124,9 @@ Deno.serve(async (req) => {
               ? `(Tóm tắt từ mô tả video, vì không lấy được lời thoại: ${tError})\n\n`
               : "(Tóm tắt từ mô tả video, vì YouTube chặn lấy phụ đề. Cài API key Gemini để AI nghe được lời thoại.)\n\n";
           }
+        } else if (isSocial(art.url)) {
+          // Bài Facebook: nội dung đã có trong RSS; trang Facebook chặn đọc tự động.
+          text = `(Đây là bài đăng Facebook.)\n\n${art.summary ?? ""}`;
         } else {
           try {
             const page = await defaultFetcher(art.url);

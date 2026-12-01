@@ -4,6 +4,14 @@
 // Cùng một trang báo được nhiều người theo dõi thì chỉ tải một lần.
 import { collectSource, listSections, type Method } from "../_shared/collect.ts";
 import { hostOf } from "../_shared/parse.ts";
+
+/** Kênh còn mang tên tạm (tên miền, hoặc "YouTube…") thì đổi sang tên thật trong RSS. */
+function betterName(current: string, url: string, title: string | null | undefined): string | null {
+  if (!title) return null;
+  if (/^YouTube( ·|$)/.test(current)) return `YouTube · ${title}`;
+  if (current === hostOf(url)) return hostOf(url) === "rss.app" || hostOf(url) === "fetchrss.com" ? `Facebook · ${title}` : null;
+  return null;
+}
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
 
 interface SourceRow {
@@ -123,8 +131,8 @@ async function scanGroup(admin: any, group: SourceRow[]): Promise<ScanReport[]> 
         added = ins.data?.length ?? 0;
       }
       await admin.from("sources").update({
-        // Kênh YouTube: đổi tên mặc định thành tên kênh thật.
-        ...(result.title && /^YouTube( ·|$)/.test(s.name) ? { name: `YouTube · ${result.title}` } : {}),
+        // Kênh YouTube / rss.app: đổi tên tạm thành tên thật của kênh.
+        ...(betterName(s.name, s.url, result.title) ? { name: betterName(s.name, s.url, result.title)! } : {}),
         method: result.method,
         feed_url: result.feed_url,
         last_scan_at: now,

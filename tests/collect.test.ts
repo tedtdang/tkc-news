@@ -207,3 +207,20 @@ describe("YouTube", () => {
     ]);
   });
 });
+
+import { feedTitle } from "../supabase/functions/_shared/parse.ts";
+
+describe("Facebook qua rss.app", () => {
+  const rss = `<?xml version="1.0"?><rss version="2.0"><channel><title><![CDATA[Báo Thanh Niên | Facebook]]></title>
+    <item><title>Tin nóng: giá xăng giảm từ chiều nay</title><link>https://www.facebook.com/thanhnien/posts/pfbid0abc</link>
+    <description><![CDATA[<div>Tin nóng: giá xăng giảm từ chiều nay, mỗi lít giảm 500 đồng.</div>]]></description>
+    <pubDate>Mon, 01 Dec 2026 05:00:00 GMT</pubDate></item></channel></rss>`;
+
+  it("lấy tên Fanpage và gắn chuyên mục Facebook", async () => {
+    expect(feedTitle(rss)).toBe("Báo Thanh Niên");
+    const fetcher = async (url: string) => ({ status: 200, body: rss, url });
+    const r = await collectSource({ url: "https://rss.app/feeds/abc123.xml", method: "auto", feed_url: null }, fetcher);
+    expect(r.title).toBe("Báo Thanh Niên");
+    expect(r.items[0]).toMatchObject({ category: "Facebook", summary: "Tin nóng: giá xăng giảm từ chiều nay, mỗi lít giảm 500 đồng." });
+  });
+});

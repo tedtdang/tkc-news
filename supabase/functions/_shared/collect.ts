@@ -1,5 +1,6 @@
 // Lấy danh sách bài báo của một kênh nguồn: tự dò RSS → sitemap → đọc HTML.
 import {
+  feedTitle,
   isYouTube,
   youtubeFeedFromPage,
   youtubeFeedFromUrl,
@@ -103,8 +104,9 @@ const SITEMAP_PATHS = ["/news-sitemap.xml", "/sitemap_news.xml", "/sitemap-news.
 export async function collectSource(src: SourceInput, fetcher: Fetcher = defaultFetcher): Promise<CollectResult> {
   if (isYouTube(src.url)) return await collectYouTube(src, fetcher);
   if (src.method === "rss" && src.feed_url) {
-    const items = await readFeed(fetcher, src.feed_url);
-    if (items.length) return finish(items, "rss", src.feed_url);
+    const r = await tryGet(fetcher, src.feed_url);
+    const items = r && looksLikeFeed(r.body) ? parseFeed(r.body, r.url) : [];
+    if (items.length) return { ...finish(items, "rss", src.feed_url), title: feedTitle(r!.body) };
   }
   if (src.method === "sitemap" && src.feed_url) {
     const items = await readSitemap(fetcher, src.feed_url);
@@ -121,7 +123,7 @@ export async function collectSource(src: SourceInput, fetcher: Fetcher = default
   // 1. Link người dùng nhập chính là RSS hoặc sitemap.
   if (ok && looksLikeFeed(page.body)) {
     const items = parseFeed(page.body, page.url);
-    if (items.length) return finish(items, "rss", page.url);
+    if (items.length) return { ...finish(items, "rss", page.url), title: feedTitle(page.body) };
   }
   if (ok && looksLikeSitemap(page.body)) {
     const items = await readSitemap(fetcher, page.url);

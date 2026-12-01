@@ -401,6 +401,7 @@ const NOT_CATEGORY = new Set([
 /** Đoán chuyên mục từ phần đầu đường link, ví dụ foxnews.com/politics/… → "Politics". */
 export function categoryFromUrl(url: string): string | null {
   try {
+    if (isSocial(url)) return "Facebook";
     const segs = new URL(url).pathname.split("/").filter(Boolean);
     if (segs.length < 2) return null;
     let seg = segs[0].toLowerCase();
@@ -498,4 +499,22 @@ export function youtubeFeedFromPage(html: string): string | null {
   const id = html.match(/"(?:externalId|channelId|browseId)":"(UC[\w-]{22})"/)?.[1] ??
     html.match(/<meta itemprop="(?:identifier|channelId)" content="(UC[\w-]{22})"/)?.[1];
   return id ? `https://www.youtube.com/feeds/videos.xml?channel_id=${id}` : null;
+}
+
+
+// ---------------------------------------------------------------------------
+// Mạng xã hội (bài lấy qua dịch vụ tạo RSS như rss.app)
+// ---------------------------------------------------------------------------
+
+export function isSocial(url: string): boolean {
+  const h = hostOf(url);
+  return h === "facebook.com" || h === "m.facebook.com" || h === "fb.com" || h === "fb.watch" || h.endsWith(".facebook.com");
+}
+
+/** Tên nguồn trong RSS/Atom (thẻ <title> đầu tiên của kênh). */
+export function feedTitle(body: string): string | null {
+  const m = body.match(/<(?:channel|feed)\b[\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/i);
+  if (!m) return null;
+  const t = stripHtml(m[1].replace(/^<!\[CDATA\[|\]\]>$/g, ""), 120).replace(/\s*\|\s*Facebook$/i, "").trim();
+  return t.length >= 2 ? t : null;
 }
