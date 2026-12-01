@@ -32,6 +32,7 @@ import {
 } from "../lib/api";
 import { formatNumber, formatTime } from "../lib/format";
 import { IconCheck, IconExternal } from "../components/Icons";
+import AddToGroup from "../components/AddToGroup";
 
 export type AiTab = "saved" | "results" | "skills" | "key";
 
@@ -222,6 +223,16 @@ function SavedTab({ skills, settings, keys }: { skills: Skill[]; settings: AiSet
         </button>
       </section>
 
+      {chosen.length > 0 && (
+        <div className="row">
+          <span className="small muted">Hoặc gom {chosen.length} tin đã chọn vào nhóm:</span>
+          <AddToGroup
+            items={chosen.map((i) => ({ article_id: i.article_id, source_name: i.source_name, title: i.title, url: i.url, published_at: i.published_at ?? i.ts }))}
+            onDone={(r) => setNotice({ kind: r.ok ? "ok" : "err", text: r.text })}
+          />
+        </div>
+      )}
+
       {progress && (
         <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.done}>
           <span style={{ width: `${(progress.done / Math.max(1, progress.total)) * 100}%` }} />
@@ -301,6 +312,7 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -372,6 +384,15 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
         </label>
         <span className="muted">· đã chọn {picked.size}</span>
         <div className="spacer" />
+        {picked.size > 0 && (
+          <AddToGroup
+            items={rows
+              .filter((r) => picked.has(r.id) && r.article_id != null)
+              .filter((r, i, a) => a.findIndex((x) => x.article_id === r.article_id) === i)
+              .map((r) => ({ article_id: r.article_id!, source_name: r.source_name, title: r.title, url: r.url }))}
+            onDone={(r) => (r.ok ? setInfo(r.text) : setError(r.text))}
+          />
+        )}
         <button className="btn sm" disabled={!picked.size} onClick={() => act(() => setResultsRead([...picked], true))}>
           ✓ Đánh dấu đã đọc
         </button>
@@ -388,6 +409,17 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
       </section>
 
       {error && <div className="notice err">{error}</div>}
+      {info && (
+        <div className="notice ok" role="status">
+          <span style={{ flex: 1 }}>{info}</span>
+          <a className="btn sm" href="#/groups">
+            Mở Nhóm tin
+          </a>
+          <button className="btn sm" onClick={() => setInfo(null)}>
+            Đóng
+          </button>
+        </div>
+      )}
 
       {!loading && rows.length === 0 && (
         <div className="empty">

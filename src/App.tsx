@@ -7,14 +7,16 @@ import Feed from "./pages/Feed";
 import Sources from "./pages/Sources";
 import Settings from "./pages/Settings";
 import Ai, { type AiTab } from "./pages/Ai";
+import Groups from "./pages/Groups";
 
-type Route = { page: "feed" | "sources" | "settings" | "ai"; tab: AiTab };
+type Route = { page: "feed" | "sources" | "settings" | "ai" | "groups"; tab: AiTab; groupId: string | null };
 
 function readRoute(): Route {
   const [page, tab] = window.location.hash.replace(/^#\/?/, "").split("/");
   const aiTab: AiTab = tab === "results" || tab === "skills" || tab === "key" ? tab : "saved";
-  if (page === "sources" || page === "settings" || page === "ai") return { page, tab: aiTab };
-  return { page: "feed", tab: aiTab };
+  const groupId = page === "groups" && tab ? decodeURIComponent(tab) : null;
+  if (page === "sources" || page === "settings" || page === "ai" || page === "groups") return { page, tab: aiTab, groupId };
+  return { page: "feed", tab: aiTab, groupId };
 }
 
 export interface Me {
@@ -87,6 +89,7 @@ export default function App() {
             {link("feed", "#/", "Tin tức")}
             {link("sources", "#/sources", "Kênh nguồn")}
             {link("ai", "#/ai/saved", "Xử lý AI", unreadResults)}
+            {link("groups", "#/groups", "Nhóm tin")}
             {link("settings", "#/settings", "Cài đặt")}
           </nav>
           <div className="spacer" />
@@ -99,6 +102,7 @@ export default function App() {
       {route.page === "feed" && <Feed />}
       {route.page === "sources" && <Sources />}
       {route.page === "ai" && <Ai tab={route.tab} />}
+      {route.page === "groups" && <Groups groupId={route.groupId} />}
       {route.page === "settings" && <Settings me={me} />}
     </>
   );

@@ -4,7 +4,7 @@ Web app đọc tin tức cho nhóm nhỏ. Mỗi người tự quản lý danh s�
 
 **Bước 1 (đã xong):** đăng nhập theo lời mời, kênh nguồn, quét tin, đếm tin, lọc, đánh dấu đã đọc/lưu.
 **Bước 2 (đã xong):** tab "Xử lý AI": lưu tin → chạy kỹ năng (tóm tắt, dịch…) bằng API key riêng của mỗi người (Claude, Gemini, DeepSeek hoặc OpenRouter) → xem kết quả theo ngày, đánh dấu đã đọc, xóa.
-**Bước 3:** gom nhóm tin theo tiêu đề.
+**Bước 3 (đã xong):** tab "Nhóm tin": tự đặt tên nhóm, đưa tin vào nhóm từ Tin tức hoặc Xử lý AI, xem kèm kết quả AI.
 
 ## Cấu trúc
 

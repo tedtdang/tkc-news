@@ -392,3 +392,114 @@ export async function reorderSkills(ids: string[]) {
   const failed = results.find((r) => r.error);
   if (failed?.error) throw new Error(failed.error.message);
 }
+
+// ---------------------------------------------------------------- Nhóm tin
+export interface NewsGroup {
+  id: string;
+  name: string;
+  note: string | null;
+  created_at: string;
+  item_count: number;
+  last_activity: string;
+}
+
+export interface GroupItem {
+  group_id: string;
+  article_id: number;
+  source_name: string | null;
+  title: string;
+  url: string;
+  published_at: string | null;
+  added_at: string;
+}
+
+/** Thông tin tối thiểu của một tin để đưa vào nhóm. */
+export interface GroupableNews {
+  article_id: number;
+  source_name: string | null;
+  title: string;
+  url: string;
+  published_at?: string | null;
+}
+
+export async function listGroups(): Promise<NewsGroup[]> {
+  return check(await supabase.from("my_groups").select("*").order("last_activity", { ascending: false })) as NewsGroup[];
+}
+
+export async function createGroup(name: string): Promise<NewsGroup> {
+  const res = await supabase.from("news_groups").insert({ name: name.trim() }).select().single();
+  if (res.error) {
+    if (res.error.code === "23505") throw new Error(`Đã có nhóm tên “${name.trim()}”.`);
+    throw new Error(res.error.message);
+  }
+  return { ...(res.data as NewsGroup), item_count: 0, last_activity: res.data.created_at };
+}
+
+export async function renameGroup(id: string, name: string) {
+  const res = await supabase.from("news_groups").update({ name: name.trim(), updated_at: new Date().toISOString() }).eq("id", id);
+  if (res.error?.code === "23505") throw new Error(`Đã có nhóm tên “${name.trim()}”.`);
+  check(res);
+}
+
+export async function updateGroupNote(id: string, note: string) {
+  check(await supabase.from("news_groups").update({ note: note.trim() || null, updated_at: new Date().toISOString() }).eq("id", id));
+}
+
+export async function deleteGroup(id: string) {
+  check(await supabase.from("news_groups").delete().eq("id", id));
+}
+
+/** Thêm tin vào nhóm theo tên: có nhóm cùng tên thì dùng, chưa có thì tạo mới. Trả về số tin mới thêm. */
+export async function addToGroupByName(name: string, items: GroupableNews[]): Promise<{ group: string; added: number }> {
+  const clean = name.trim();
+  if (!clean) throw new Error("Hãy nhập tên nhóm.");
+  const existing = (await listGroups()).find((g) => g.name.trim().toLowerCase() === clean.toLowerCase());
+  const group = existing ?? (await createGroup(clean));
+  const rows = items.map((it) => ({
+    group_id: group.id,
+    article_id: it.article_id,
+    source_name: it.source_name,
+    title: it.title,
+    url: it.url,
+    published_at: it.published_at ?? null,
+  }));
+  const res = await supabase
+    .from("news_group_items")
+    .upsert(rows, { onConflict: "group_id,article_id", ignoreDuplicates: true })
+    .select("article_id");
+  const inserted = check(res) as { article_id: number }[];
+  await supabase.from("news_groups").update({ updated_at: new Date().toISOString() }).eq("id", group.id);
+  return { group: group.name, added: inserted.length };
+}
+
+export async function listGroupItems(groupId: string): Promise<GroupItem[]> {
+  return check(
+    await supabase.from("news_group_items").select("*").eq("group_id", groupId).order("published_at", { ascending: false, nullsFirst: false }).order("added_at", { ascending: false }),
+  ) as GroupItem[];
+}
+
+export async function removeFromGroup(groupId: string, articleIds: number[]) {
+  if (articleIds.length) check(await supabase.from("news_group_items").delete().eq("group_id", groupId).in("article_id", articleIds));
+}
+
+/** Tên các nhóm chứa mỗi bài (để hiện nhãn trên thẻ tin). */
+export async function groupNamesByArticle(articleIds: number[]): Promise<Map<number, string[]>> {
+  const map = new Map<number, string[]>();
+  if (!articleIds.length) return map;
+  const rows = check(
+    await supabase.from("news_group_items").select("article_id, news_groups(name)").in("article_id", articleIds),
+  ) as unknown as { article_id: number; news_groups: { name: string } | null }[];
+  for (const r of rows) if (r.news_groups) map.set(r.article_id, [...(map.get(r.article_id) ?? []), r.news_groups.name]);
+  return map;
+}
+
+/** Kết quả AI (đã xong) của các bài, nhóm theo bài. */
+export async function resultsByArticle(articleIds: number[]): Promise<Map<number, AiResult[]>> {
+  const map = new Map<number, AiResult[]>();
+  if (!articleIds.length) return map;
+  const rows = check(
+    await supabase.from("ai_results").select("*").eq("status", "done").in("article_id", articleIds).order("created_at", { ascending: false }),
+  ) as AiResult[];
+  for (const r of rows) if (r.article_id != null) map.set(r.article_id, [...(map.get(r.article_id) ?? []), r]);
+  return map;
+}

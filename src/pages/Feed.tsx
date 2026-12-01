@@ -9,6 +9,7 @@ import {
   setRead,
   setSaved,
   setSavedMany,
+  groupNamesByArticle,
   type FeedFilters,
   type FeedItem,
   type FeedStats,
@@ -16,6 +17,7 @@ import {
 } from "../lib/api";
 import { formatNumber, formatTime } from "../lib/format";
 import { IconBookmark, IconExternal, IconRefresh, IconSearch } from "../components/Icons";
+import AddToGroup from "../components/AddToGroup";
 
 const PAGE = 60;
 
@@ -30,6 +32,7 @@ export default function Feed() {
   const [scanning, setScanning] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [groupTags, setGroupTags] = useState<Map<number, string[]>>(new Map());
   const reqId = useRef(0);
   const keyOf = (it: FeedItem) => `${it.source_id}:${it.article_id}`;
 
@@ -50,6 +53,7 @@ export default function Feed() {
       if (id !== reqId.current) return;
       setItems(list);
       setStats(st);
+      groupNamesByArticle(list.map((i) => i.article_id)).then((m) => id === reqId.current && setGroupTags(m)).catch(() => {});
       setHasMore(list.length === PAGE);
     } catch (e) {
       if (id === reqId.current) setNotice({ kind: "err", text: `Không tải được tin: ${(e as Error).message}` });
@@ -84,6 +88,7 @@ export default function Feed() {
     try {
       const more = await listFeed(filters, items.length, PAGE);
       setItems((x) => [...x, ...more]);
+      groupNamesByArticle(more.map((i) => i.article_id)).then((m) => setGroupTags((g) => new Map([...g, ...m]))).catch(() => {});
       setHasMore(more.length === PAGE);
     } finally {
       setLoading(false);
@@ -297,6 +302,18 @@ export default function Feed() {
               <button className="btn green" onClick={moveToAi}>
                 Chuyển {picked.size} tin sang Xử lý AI
               </button>
+              <AddToGroup
+                items={items
+                  .filter((i) => picked.has(keyOf(i)))
+                  .map((i) => ({ article_id: i.article_id, source_name: i.source_name, title: i.title, url: i.url, published_at: i.published_at ?? i.ts }))}
+                onDone={(r) => {
+                  setNotice({ kind: r.ok ? "ok" : "err", text: r.text });
+                  if (r.ok) {
+                    setPicked(new Set());
+                    groupNamesByArticle(items.map((i) => i.article_id)).then(setGroupTags).catch(() => {});
+                  }
+                }}
+              />
               <button className="btn" onClick={() => setPicked(new Set())}>
                 Bỏ chọn
               </button>
@@ -355,6 +372,9 @@ export default function Feed() {
               {it.topic && <span className="tag topic">{it.topic}</span>}
               {it.image_url && <span className="tag">Có ảnh</span>}
               {it.saved && <span className="tag green">Đã lưu · chờ xử lý AI</span>}
+              {(groupTags.get(it.article_id) ?? []).map((g) => (
+                <span key={g} className="tag group">▣ {g}</span>
+              ))}
             </div>
             <h3 className="card-title">
               <a href={it.url} target="_blank" rel="noopener noreferrer" onClick={() => !it.is_read && toggleRead(it, true)}>
