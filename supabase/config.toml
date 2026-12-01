@@ -1,0 +1,16 @@
+# Cấu hình cho Supabase CLI (dùng khi triển khai Edge Functions).
+project_id = "tkc-news"
+
+[auth]
+# Chỉ người được quản trị viên mời mới có tài khoản.
+enable_signup = false
+
+[functions.scan]
+# Lịch tự động gọi bằng x-cron-secret; người dùng gọi bằng token (được kiểm tra trong code).
+verify_jwt = false
+
+[functions.bootstrap]
+verify_jwt = false
+
+[functions.admin-users]
+verify_jwt = true
