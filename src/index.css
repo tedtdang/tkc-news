@@ -221,3 +221,7 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 }
 .card-head .pick { width: 18px; height: 18px; accent-color: var(--primary); margin: 0; flex-shrink: 0; }
 .result .err-text { max-width: none; }
+.keyrow { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--line-2); border-radius: 14px; background: #131315; }
+.model-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; max-height: 420px; overflow-y: auto; padding: 2px; }
+.model-list .model > span { min-width: 0; }
+.model-list .model .small { overflow-wrap: anywhere; }

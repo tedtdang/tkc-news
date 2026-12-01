@@ -228,18 +228,38 @@ export const adminUsers = {
 };
 
 // ---------------------------------------------------------------- AI
-export const AI_MODELS = [
-  { id: "claude-opus-5-5", name: "Claude Opus 5.5", note: "Chất lượng cao nhất", price: "4 / 20 USD mỗi 1 triệu token (vào / ra)" },
-  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", note: "Cân bằng giữa chất lượng và giá", price: "2 / 10 USD mỗi 1 triệu token" },
-  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", note: "Rẻ và nhanh nhất", price: "0,10 / 0,50 USD mỗi 1 triệu token" },
-] as const;
-export type AiModel = (typeof AI_MODELS)[number]["id"];
+export type Provider = "anthropic" | "google" | "deepseek" | "openrouter";
+
+export const PROVIDERS: { id: Provider; name: string; company: string; keyHint: string; keyUrl: string; steps: string }[] = [
+  { id: "anthropic", name: "Claude", company: "Anthropic", keyHint: "sk-ant-…", keyUrl: "https://platform.claude.com/settings/keys",
+    steps: "Đăng ký ở platform.claude.com → Billing: nạp tiền → API Keys → Create Key." },
+  { id: "google", name: "Gemini", company: "Google", keyHint: "AIza…", keyUrl: "https://aistudio.google.com/apikey",
+    steps: "Đăng nhập Google ở aistudio.google.com → Get API key → Create API key. Có gói miễn phí giới hạn." },
+  { id: "deepseek", name: "DeepSeek", company: "DeepSeek", keyHint: "sk-…", keyUrl: "https://platform.deepseek.com/api_keys",
+    steps: "Đăng ký ở platform.deepseek.com → Top up: nạp tiền → API Keys → Create new API key." },
+  { id: "openrouter", name: "OpenRouter", company: "nhiều hãng", keyHint: "sk-or-…", keyUrl: "https://openrouter.ai/settings/keys",
+    steps: "Đăng ký ở openrouter.ai → Credits: nạp tiền → Keys → Create Key. Một key dùng được hàng trăm mô hình." },
+];
+
+export const providerName = (p: string | null | undefined) => PROVIDERS.find((x) => x.id === p)?.name ?? p ?? "";
+
+export interface ModelOption {
+  id: string;
+  name: string;
+  price?: { input: number; output: number };
+}
 
 export interface AiSettings {
-  key_last4: string | null;
-  key_saved_at: string | null;
-  model: AiModel;
+  provider: Provider;
+  model: string;
   monthly_limit_usd: number | null;
+  monthly_limit_runs: number | null;
+}
+
+export interface AiKey {
+  provider: Provider;
+  key_last4: string;
+  key_saved_at: string;
 }
 
 export interface Skill {
@@ -260,33 +280,47 @@ export interface AiResult {
   output: string | null;
   status: "done" | "error";
   error: string | null;
+  provider: string | null;
   model: string | null;
   cost_usd: number | null;
   is_read: boolean;
   created_at: string;
 }
 
+const DEFAULT_SETTINGS: AiSettings = { provider: "anthropic", model: "claude-opus-5-5", monthly_limit_usd: null, monthly_limit_runs: null };
+
 export async function getAiSettings(): Promise<AiSettings> {
-  const row = check(await supabase.from("ai_settings").select("key_last4,key_saved_at,model,monthly_limit_usd").maybeSingle());
-  return (row as AiSettings | null) ?? { key_last4: null, key_saved_at: null, model: "claude-opus-5-5", monthly_limit_usd: null };
+  const row = check(await supabase.from("ai_settings").select("provider,model,monthly_limit_usd,monthly_limit_runs").maybeSingle());
+  return (row as AiSettings | null) ?? DEFAULT_SETTINGS;
 }
 
-export async function saveAiPrefs(p: { model: AiModel; monthly_limit_usd: number | null }) {
+export async function saveAiSettings(p: AiSettings) {
   const { data: u } = await supabase.auth.getUser();
   check(
-    await supabase
-      .from("ai_settings")
-      .upsert({ user_id: u.user!.id, ...p, updated_at: new Date().toISOString() }, { onConflict: "user_id" }),
+    await supabase.from("ai_settings").upsert({ user_id: u.user!.id, ...p, updated_at: new Date().toISOString() }, { onConflict: "user_id" }),
   );
 }
 
+export async function listAiKeys(): Promise<AiKey[]> {
+  return check(await supabase.from("ai_keys").select("provider,key_last4,key_saved_at")) as AiKey[];
+}
+
 export const aiKey = {
-  save: (key: string) => invoke<{ ok: true; last4: string }>("ai", { action: "set_key", key }),
-  remove: () => invoke("ai", { action: "delete_key" }),
+  save: (provider: Provider, key: string) =>
+    invoke<{ ok: true; last4: string; models: ModelOption[] }>("ai", { action: "set_key", provider, key }),
+  remove: (provider: Provider) => invoke("ai", { action: "delete_key", provider }),
+  models: (provider: Provider) => invoke<{ models: ModelOption[] }>("ai", { action: "models", provider }).then((r) => r.models),
 };
 
-export async function aiMonthUsage(): Promise<{ runs: number; cost_usd: number }> {
-  return check(await supabase.rpc("ai_month_usage")) as { runs: number; cost_usd: number };
+export interface MonthUsage {
+  runs: number;
+  cost_usd: number;
+  runs_without_cost: number;
+  tokens: number;
+}
+
+export async function aiMonthUsage(): Promise<MonthUsage> {
+  return check(await supabase.rpc("ai_month_usage")) as MonthUsage;
 }
 
 export async function runSkillOn(skillId: string, item: Pick<FeedItem, "source_id" | "article_id">) {

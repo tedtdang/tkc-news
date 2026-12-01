@@ -1,10 +1,11 @@
 // Phần AI của từng người dùng:
-//   set_key     – lưu API key Claude (kiểm tra trước, cất trong Vault)
-//   delete_key  – xóa API key
+//   set_key     – lưu API key của một hãng (kiểm tra trước, cất trong Vault), trả về danh sách mô hình
+//   delete_key  – xóa API key của một hãng
+//   models      – danh sách mô hình của một hãng (dùng key đã lưu)
 //   run         – chạy một kỹ năng trên một bài đã lưu, ghi kết quả vào ai_results
-import { checkKey, makeClient, runSkill, SkillError, type ModelId } from "../_shared/claude.ts";
 import { defaultFetcher } from "../_shared/collect.ts";
 import { extractArticleText } from "../_shared/parse.ts";
+import { isProvider, listModels, runOn, SkillError, validateKeyFormat, type Provider } from "../_shared/providers.ts";
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
 
 Deno.serve(async (req) => {
@@ -16,38 +17,58 @@ Deno.serve(async (req) => {
   if (!user) return json({ error: "Chưa đăng nhập" }, 401);
   const body = await req.json().catch(() => ({}));
 
+  // deno-lint-ignore no-explicit-any
+  const getKey = async (provider: Provider): Promise<string | null> => {
+    const { data } = await admin.rpc("ai_get_key", { p_user: user.id, p_provider: provider });
+    return (data as string | null) ?? null;
+  };
+
   try {
     switch (body.action) {
       case "set_key": {
+        if (!isProvider(body.provider)) return json({ error: "Hãng AI không hợp lệ." }, 400);
         const key = String(body.key ?? "").trim();
-        if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key)) {
-          return json({ error: "Key không đúng dạng. API key Claude bắt đầu bằng sk-ant-" }, 400);
-        }
-        const settings = await getSettings(admin, user.id);
-        await checkKey(makeClient(key), settings.model);
-        const { error } = await admin.rpc("ai_set_key", { p_user: user.id, p_key: key });
+        const bad = validateKeyFormat(body.provider, key);
+        if (bad) return json({ error: bad }, 400);
+        const models = await listModels(body.provider, key);
+        const { error } = await admin.rpc("ai_set_key", { p_user: user.id, p_provider: body.provider, p_key: key });
         if (error) throw new Error(error.message);
-        return json({ ok: true, last4: key.slice(-4) });
+        return json({ ok: true, last4: key.slice(-4), models });
       }
 
       case "delete_key": {
-        const { error } = await admin.rpc("ai_delete_key", { p_user: user.id });
+        if (!isProvider(body.provider)) return json({ error: "Hãng AI không hợp lệ." }, 400);
+        const { error } = await admin.rpc("ai_delete_key", { p_user: user.id, p_provider: body.provider });
         if (error) throw new Error(error.message);
         return json({ ok: true });
       }
 
-      case "run": {
-        const settings = await getSettings(admin, user.id);
-        const { data: apiKey } = await admin.rpc("ai_get_key", { p_user: user.id });
-        if (!apiKey) return json({ error: "Bạn chưa cài API key. Vào thẻ “API key” để cài." }, 400);
+      case "models": {
+        if (!isProvider(body.provider)) return json({ error: "Hãng AI không hợp lệ." }, 400);
+        const key = await getKey(body.provider);
+        if (!key) return json({ error: "Chưa cài API key cho hãng này." }, 400);
+        return json({ models: await listModels(body.provider, key) });
+      }
 
-        // Giới hạn chi tiêu tháng do người dùng tự đặt.
-        if (settings.monthly_limit_usd != null) {
+      case "run": {
+        const { data: s } = await admin.from("ai_settings")
+          .select("provider,model,monthly_limit_usd,monthly_limit_runs").eq("user_id", user.id).maybeSingle();
+        const settings = s ?? { provider: "anthropic", model: "claude-opus-5-5", monthly_limit_usd: null, monthly_limit_runs: null };
+        const provider = settings.provider as Provider;
+        const apiKey = await getKey(provider);
+        if (!apiKey) return json({ error: "Bạn chưa cài API key cho hãng AI đang chọn. Vào thẻ “API key” để cài." }, 400);
+
+        // Giới hạn trong tháng do người dùng tự đặt.
+        if (settings.monthly_limit_usd != null || settings.monthly_limit_runs != null) {
           const since = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
-          const { data: rows } = await admin.from("ai_results").select("cost_usd").eq("user_id", user.id).gte("created_at", since);
-          const spent = (rows ?? []).reduce((s, r) => s + Number(r.cost_usd ?? 0), 0);
-          if (spent >= Number(settings.monthly_limit_usd)) {
+          const { data: rows } = await admin.from("ai_results").select("cost_usd")
+            .eq("user_id", user.id).eq("status", "done").gte("created_at", since);
+          const spent = (rows ?? []).reduce((n, r) => n + Number(r.cost_usd ?? 0), 0);
+          if (settings.monthly_limit_usd != null && spent >= Number(settings.monthly_limit_usd)) {
             return json({ error: `Đã chạm giới hạn chi tiêu tháng (${settings.monthly_limit_usd} USD). Tăng giới hạn ở thẻ “API key” nếu muốn chạy tiếp.` }, 400);
+          }
+          if (settings.monthly_limit_runs != null && (rows ?? []).length >= settings.monthly_limit_runs) {
+            return json({ error: `Đã chạm giới hạn ${settings.monthly_limit_runs} lần chạy trong tháng. Tăng giới hạn ở thẻ “API key” nếu muốn chạy tiếp.` }, 400);
           }
         }
 
@@ -82,9 +103,10 @@ Deno.serve(async (req) => {
           url: art.url,
           skill_id: skill.id,
           skill_name: skill.name,
+          provider,
         };
         try {
-          const r = await runSkill(makeClient(apiKey), settings.model as ModelId, skill.instructions, {
+          const r = await runOn(provider, apiKey, settings.model, skill.instructions, {
             title: art.title,
             url: art.url,
             source: sourceName,
@@ -113,9 +135,3 @@ Deno.serve(async (req) => {
     return json({ error: msg }, e instanceof SkillError ? 400 : 500);
   }
 });
-
-// deno-lint-ignore no-explicit-any
-async function getSettings(admin: any, userId: string): Promise<{ model: string; monthly_limit_usd: number | null }> {
-  const { data } = await admin.from("ai_settings").select("model,monthly_limit_usd").eq("user_id", userId).maybeSingle();
-  return data ?? { model: "claude-opus-5-5", monthly_limit_usd: null };
-}

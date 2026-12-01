@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  AI_MODELS,
+  PROVIDERS,
   aiKey,
   aiMonthUsage,
   deleteReadResults,
@@ -13,12 +13,17 @@ import {
   listSkills,
   resultSkillsByArticle,
   runSkillOn,
-  saveAiPrefs,
+  listAiKeys,
+  providerName,
+  saveAiSettings,
   saveSkill,
   setResultsRead,
   setSaved,
   setSavedMany,
-  type AiModel,
+  type AiKey,
+  type ModelOption,
+  type MonthUsage,
+  type Provider,
   type AiResult,
   type AiSettings,
   type FeedItem,
@@ -36,8 +41,12 @@ export function notifyResultsChanged() {
 export default function Ai({ tab }: { tab: AiTab }) {
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [keys, setKeys] = useState<AiKey[]>([]);
 
-  const reloadSettings = useCallback(() => getAiSettings().then(setSettings).catch(() => {}), []);
+  const reloadSettings = useCallback(() => {
+    getAiSettings().then(setSettings).catch(() => {});
+    listAiKeys().then(setKeys).catch(() => {});
+  }, []);
   const reloadSkills = useCallback(() => listSkills().then(setSkills).catch(() => {}), []);
   useEffect(() => {
     reloadSettings();
@@ -56,7 +65,7 @@ export default function Ai({ tab }: { tab: AiTab }) {
         <div>
           <h1>Xử lý AI</h1>
           <div className="muted" style={{ marginTop: 6 }}>
-            Chạy kỹ năng (tóm tắt, dịch…) cho các tin bạn đã lưu, bằng API key Claude của riêng bạn.
+            Chạy kỹ năng (tóm tắt, dịch…) cho các tin bạn đã lưu, bằng API key AI của riêng bạn.
           </div>
         </div>
       </div>
@@ -66,16 +75,16 @@ export default function Ai({ tab }: { tab: AiTab }) {
         {sub("skills", "Kỹ năng")}
         {sub("key", "API key")}
       </nav>
-      {tab === "saved" && <SavedTab skills={skills} settings={settings} />}
+      {tab === "saved" && <SavedTab skills={skills} settings={settings} keys={keys} />}
       {tab === "results" && <ResultsTab skills={skills} />}
       {tab === "skills" && <SkillsTab skills={skills} reload={reloadSkills} />}
-      {tab === "key" && <KeyTab settings={settings} reload={reloadSettings} />}
+      {tab === "key" && <KeyTab settings={settings} keys={keys} reload={reloadSettings} />}
     </main>
   );
 }
 
 // ======================================================================= Tin đã lưu
-function SavedTab({ skills, settings }: { skills: Skill[]; settings: AiSettings | null }) {
+function SavedTab({ skills, settings, keys }: { skills: Skill[]; settings: AiSettings | null; keys: AiKey[] }) {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [done, setDone] = useState<Map<number, string[]>>(new Map());
   const [loading, setLoading] = useState(true);
@@ -109,7 +118,7 @@ function SavedTab({ skills, settings }: { skills: Skill[]; settings: AiSettings 
 
   const chosen = items.filter((i) => picked.has(keyOf(i)));
   const allPicked = items.length > 0 && chosen.length === items.length;
-  const hasKey = !!settings?.key_last4;
+  const hasKey = !!settings && keys.some((k) => k.provider === settings.provider);
   const running = progress !== null && progress.done < progress.total;
 
   function toggle(it: FeedItem) {
@@ -170,7 +179,9 @@ function SavedTab({ skills, settings }: { skills: Skill[]; settings: AiSettings 
     <>
       {!hasKey && settings && (
         <div className="notice info">
-          <span style={{ flex: 1 }}>Bạn chưa cài API key Claude nên chưa chạy được kỹ năng.</span>
+          <span style={{ flex: 1 }}>
+            Bạn chưa cài API key cho {providerName(settings.provider)} (hãng AI đang chọn) nên chưa chạy được kỹ năng.
+          </span>
           <a className="btn sm primary" href="#/ai/key">
             Cài API key
           </a>
@@ -189,6 +200,11 @@ function SavedTab({ skills, settings }: { skills: Skill[]; settings: AiSettings 
         </label>
         <span className="muted">· đã chọn {chosen.length}</span>
         <div className="spacer" />
+        {settings && (
+          <a className="small muted" href="#/ai/key" title="Đổi hãng / mô hình">
+            {providerName(settings.provider)} · {settings.model}
+          </a>
+        )}
         <select className="select" aria-label="Kỹ năng" value={skillId} onChange={(e) => setSkillId(e.target.value)}>
           {skills.map((s) => (
             <option key={s.id} value={s.id}>
@@ -406,6 +422,11 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
                   <span className="muted">{formatTime(r.created_at)}</span>
                   <span className={`tag ${r.status === "done" ? "green" : "err"}`}>{r.skill_name}</span>
                   {r.status === "error" && <span className="tag err">Lỗi</span>}
+                  {r.model && (
+                    <span className="small muted">
+                      {providerName(r.provider)} · {r.model}
+                    </span>
+                  )}
                 </div>
                 <a className="list-title" href={r.url} target="_blank" rel="noopener noreferrer">
                   {r.title}
@@ -566,185 +587,312 @@ function SkillsTab({ skills, reload }: { skills: Skill[]; reload: () => void }) 
 }
 
 // ======================================================================= API key
-function KeyTab({ settings, reload }: { settings: AiSettings | null; reload: () => void }) {
-  const [key, setKey] = useState("");
-  const [busy, setBusy] = useState(false);
+function KeyTab({ settings, keys, reload }: { settings: AiSettings | null; keys: AiKey[]; reload: () => void }) {
+  const [usage, setUsage] = useState<MonthUsage | null>(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const [usage, setUsage] = useState<{ runs: number; cost_usd: number } | null>(null);
-  const [limit, setLimit] = useState("");
 
   useEffect(() => {
     aiMonthUsage().then(setUsage).catch(() => {});
   }, []);
-  useEffect(() => {
-    if (settings) setLimit(settings.monthly_limit_usd == null ? "" : String(settings.monthly_limit_usd));
-  }, [settings]);
-
-  async function saveKey(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    try {
-      await aiKey.save(key.trim());
-      setKey("");
-      setMsg({ kind: "ok", text: "Đã kiểm tra và lưu API key." });
-      reload();
-    } catch (err) {
-      setMsg({ kind: "err", text: (err as Error).message });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function removeKey() {
-    if (!confirm("Xóa API key? Các kỹ năng AI sẽ không chạy được cho tới khi bạn cài key mới.")) return;
-    setBusy(true);
-    try {
-      await aiKey.remove();
-      setMsg({ kind: "ok", text: "Đã xóa API key." });
-      reload();
-    } catch (err) {
-      setMsg({ kind: "err", text: (err as Error).message });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function savePrefs(model: AiModel, limitText: string) {
-    const n = limitText.trim() === "" ? null : Number(limitText.replace(",", "."));
-    if (n !== null && (!Number.isFinite(n) || n < 0)) {
-      setMsg({ kind: "err", text: "Giới hạn chi tiêu phải là số không âm." });
-      return;
-    }
-    try {
-      await saveAiPrefs({ model, monthly_limit_usd: n });
-      setMsg({ kind: "ok", text: "Đã lưu cài đặt." });
-      reload();
-    } catch (err) {
-      setMsg({ kind: "err", text: (err as Error).message });
-    }
-  }
-
-  const model = settings?.model ?? "claude-opus-5-5";
 
   return (
     <div className="two-col">
-      <div style={{ display: "flex", flexDirection: "column", gap: 16, flex: "999 1 520px", minWidth: 0 }}>
-        <form className="panel" onSubmit={saveKey} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div className="row between">
-            <h2>API key Claude của tôi</h2>
-            {settings?.key_last4 ? (
-              <span className="tag green">● Đã kết nối</span>
-            ) : (
-              <span className="tag">Chưa cài</span>
-            )}
-          </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 16, flex: "999 1 560px", minWidth: 0 }}>
+        {settings && <ModelPicker settings={settings} keys={keys} reload={reload} onMsg={setMsg} />}
+        {msg && <div className={`notice ${msg.kind}`} role="status">{msg.text}</div>}
+
+        <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <h2>API key của tôi</h2>
           <p className="muted" style={{ margin: 0 }}>
-            Các kỹ năng AI dùng key này và tính tiền vào tài khoản Claude của bạn.
+            Cài key cho hãng nào thì dùng được hãng đó. Tiền tính vào tài khoản của bạn ở từng hãng.
           </p>
-          <label className="field">
-            {settings?.key_last4 ? "Thay bằng key mới" : "API key"}
-            <div className="row">
-              <input
-                className="input"
-                type="password"
-                autoComplete="off"
-                placeholder="sk-ant-…"
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-                style={{ flex: "1 1 260px", fontFamily: "ui-monospace, monospace" }}
-                required
-              />
-              <button className="btn primary" disabled={busy || !key.trim()}>
-                {busy ? "Đang kiểm tra…" : "Kiểm tra và lưu"}
-              </button>
-            </div>
-          </label>
-          {settings?.key_last4 && (
-            <div className="small muted">
-              Đang dùng key kết thúc bằng <b style={{ color: "var(--text-2)" }}>…{settings.key_last4}</b> · lưu lúc{" "}
-              {formatTime(settings.key_saved_at)} ·{" "}
-              <button type="button" className="linkbtn" onClick={removeKey} disabled={busy}>
-                Xóa key
-              </button>
-            </div>
-          )}
+          {PROVIDERS.map((p) => (
+            <KeyRow key={p.id} provider={p} saved={keys.find((k) => k.provider === p.id) ?? null} reload={reload} />
+          ))}
           <div className="notice ok small">
             🔒 Key được mã hóa và cất trên máy chủ. Sau khi lưu, không ai xem lại được toàn bộ key, kể cả quản trị viên. Chỉ hiện 4 ký tự cuối.
           </div>
-          {msg && <div className={`notice ${msg.kind}`} role="status">{msg.text}</div>}
-        </form>
-
-        <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2>Mô hình AI</h2>
-          <div className="models">
-            {AI_MODELS.map((m) => (
-              <label key={m.id} className={`model${model === m.id ? " on" : ""}`}>
-                <input type="radio" name="model" checked={model === m.id} onChange={() => savePrefs(m.id, limit)} />
-                <span>
-                  <b>{m.name}</b>
-                  <span className="small">{m.note}</span>
-                  <span className="small muted">{m.price}</span>
-                </span>
-              </label>
-            ))}
-          </div>
         </section>
 
-        <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <h2>Mức dùng tháng này</h2>
-          <div className="minis" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-            <div className="mini">
-              <b>{usage ? formatNumber(usage.runs) : "…"}</b>
-              <span>Lần chạy kỹ năng</span>
-            </div>
-            <div className="mini">
-              <b>{usage ? `${Number(usage.cost_usd).toFixed(3)} USD` : "…"}</b>
-              <span>Chi phí ước tính</span>
-            </div>
-          </div>
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              savePrefs(model, limit);
-            }}
-          >
-            <label className="row" style={{ gap: 8 }}>
-              <span className="small">Tự dừng khi chi phí tháng vượt</span>
-              <input className="input" inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="không giới hạn" style={{ width: 130 }} />
-              <span className="small">USD</span>
-            </label>
-            <button className="btn sm">Lưu</button>
-          </form>
-          <div className="small muted">Con số trong app là ước tính. Hóa đơn chính xác xem ở Claude Console.</div>
-        </section>
+        {settings && <UsagePanel settings={settings} usage={usage} reload={reload} onMsg={setMsg} />}
       </div>
 
       <aside className="panel" style={{ flex: "1 1 300px", minWidth: 0, display: "flex", flexDirection: "column", gap: 12, alignSelf: "flex-start" }}>
-        <h2>Chưa có API key? Làm theo 4 bước</h2>
-        <ol style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 10, lineHeight: 1.55 }}>
-          <li>
-            Vào{" "}
-            <a href="https://platform.claude.com/" target="_blank" rel="noopener noreferrer">
-              platform.claude.com
-            </a>{" "}
-            và đăng ký bằng email.
-          </li>
-          <li>
-            Vào mục <b>Billing</b>, nạp tiền (ví dụ 5 USD).
-          </li>
-          <li>
-            Vào mục <b>API Keys</b> → <b>Create Key</b> → sao chép key (bắt đầu bằng <span className="code">sk-ant-</span>).
-          </li>
-          <li>
-            Dán vào ô <b>API key</b> rồi bấm <b>Kiểm tra và lưu</b>.
-          </li>
-        </ol>
+        <h2>Lấy API key ở đâu?</h2>
+        {PROVIDERS.map((p) => (
+          <div key={p.id} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <a href={p.keyUrl} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600 }}>
+              {p.name} ↗
+            </a>
+            <span className="small muted" style={{ lineHeight: 1.5 }}>{p.steps}</span>
+          </div>
+        ))}
         <div className="small muted" style={{ borderTop: "1px solid #26262b", paddingTop: 12 }}>
           Không cài key vẫn quét, đếm và đọc tin được. Chỉ các kỹ năng AI bị khóa.
         </div>
       </aside>
     </div>
+  );
+}
+
+function KeyRow({ provider, saved, reload }: { provider: (typeof PROVIDERS)[number]; saved: AiKey | null; reload: () => void }) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await aiKey.save(provider.id, key.trim());
+      setKey("");
+      setMsg({ kind: "ok", text: `Key hợp lệ, đã lưu. Có ${r.models.length} mô hình dùng được.` });
+      reload();
+    } catch (err) {
+      setMsg({ kind: "err", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!confirm(`Xóa API key ${provider.name}?`)) return;
+    setBusy(true);
+    try {
+      await aiKey.remove(provider.id);
+      setMsg(null);
+      reload();
+    } catch (err) {
+      setMsg({ kind: "err", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="keyrow" onSubmit={save}>
+      <div className="row between">
+        <div>
+          <b>{provider.name}</b> <span className="small muted">({provider.company})</span>
+        </div>
+        {saved ? <span className="tag green">● Đã kết nối · …{saved.key_last4}</span> : <span className="tag">Chưa cài</span>}
+      </div>
+      <div className="row">
+        <input
+          className="input"
+          type="password"
+          autoComplete="off"
+          aria-label={`API key ${provider.name}`}
+          placeholder={saved ? `Thay bằng key mới (${provider.keyHint})` : provider.keyHint}
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          style={{ flex: "1 1 240px", fontFamily: "ui-monospace, monospace" }}
+        />
+        <button className="btn primary" disabled={busy || !key.trim()}>
+          {busy ? "Đang kiểm tra…" : "Kiểm tra và lưu"}
+        </button>
+        {saved && (
+          <button type="button" className="btn danger" onClick={remove} disabled={busy}>
+            Xóa
+          </button>
+        )}
+      </div>
+      {msg && <div className={`notice ${msg.kind} small`}>{msg.text}</div>}
+    </form>
+  );
+}
+
+function formatPrice(m: ModelOption): string {
+  if (!m.price) return "";
+  const f = (n: number) => (n === 0 ? "0" : n < 0.01 ? n.toFixed(4) : n < 1 ? n.toFixed(2) : String(Math.round(n * 100) / 100));
+  return m.price.input === 0 && m.price.output === 0 ? "miễn phí" : `${f(m.price.input)} / ${f(m.price.output)} USD mỗi 1 triệu token`;
+}
+
+function ModelPicker({
+  settings,
+  keys,
+  reload,
+  onMsg,
+}: {
+  settings: AiSettings;
+  keys: AiKey[];
+  reload: () => void;
+  onMsg: (m: { kind: "ok" | "err"; text: string } | null) => void;
+}) {
+  const [provider, setProvider] = useState<Provider>(settings.provider);
+  const [model, setModel] = useState(settings.model);
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const hasKey = keys.some((k) => k.provider === provider);
+
+  useEffect(() => {
+    setProvider(settings.provider);
+    setModel(settings.model);
+  }, [settings]);
+
+  useEffect(() => {
+    setModels([]);
+    setError(null);
+    if (!hasKey) return;
+    setLoading(true);
+    aiKey
+      .models(provider)
+      .then((ms) => setModels(ms.sort((a, b) => a.name.localeCompare(b.name))))
+      .catch((e) => setError((e as Error).message))
+      .finally(() => setLoading(false));
+  }, [provider, hasKey]);
+
+  const shown = models.filter((m) => !q || (m.name + " " + m.id).toLowerCase().includes(q.toLowerCase())).slice(0, 200);
+  const changed = provider !== settings.provider || model !== settings.model;
+
+  async function save() {
+    if (!models.some((m) => m.id === model)) {
+      onMsg({ kind: "err", text: "Hãy chọn một mô hình trong danh sách." });
+      return;
+    }
+    try {
+      await saveAiSettings({ ...settings, provider, model });
+      onMsg({ kind: "ok", text: `Từ giờ kỹ năng chạy bằng ${providerName(provider)} · ${model}.` });
+      reload();
+    } catch (e) {
+      onMsg({ kind: "err", text: (e as Error).message });
+    }
+  }
+
+  return (
+    <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 12, borderColor: "var(--blue-line)" }}>
+      <div className="row between">
+        <h2>Dùng để chạy kỹ năng</h2>
+        <span className="small muted">
+          Đang dùng: <b style={{ color: "var(--text)" }}>{providerName(settings.provider)} · {settings.model}</b>
+        </span>
+      </div>
+      <div className="seg" role="group" aria-label="Hãng AI" style={{ alignSelf: "flex-start", flexWrap: "wrap" }}>
+        {PROVIDERS.map((p) => (
+          <button
+            key={p.id}
+            aria-pressed={provider === p.id}
+            onClick={() => {
+              setProvider(p.id);
+              setModel(p.id === settings.provider ? settings.model : "");
+              setQ("");
+            }}
+          >
+            {p.name}
+            {!keys.some((k) => k.provider === p.id) && " (chưa có key)"}
+          </button>
+        ))}
+      </div>
+
+      {!hasKey ? (
+        <div className="muted small">Cài API key {providerName(provider)} ở khung bên dưới để xem danh sách mô hình.</div>
+      ) : loading ? (
+        <div className="muted small">Đang tải danh sách mô hình…</div>
+      ) : error ? (
+        <div className="notice err small">{error}</div>
+      ) : (
+        <>
+          {models.length > 12 && (
+            <label className="search" style={{ flex: "0 0 auto" }}>
+              <span className="sr-only">Tìm mô hình</span>
+              <input placeholder={`Tìm trong ${models.length} mô hình…`} value={q} onChange={(e) => setQ(e.target.value)} />
+            </label>
+          )}
+          <div className="model-list" role="radiogroup" aria-label="Mô hình">
+            {shown.map((m) => (
+              <label key={m.id} className={`model${model === m.id ? " on" : ""}`}>
+                <input type="radio" name="model" checked={model === m.id} onChange={() => setModel(m.id)} />
+                <span>
+                  <b>{m.name}</b>
+                  <span className="small muted">{m.id}</span>
+                  {m.price && <span className="small muted">{formatPrice(m)}</span>}
+                </span>
+              </label>
+            ))}
+            {shown.length === 0 && <div className="muted small">Không có mô hình nào khớp.</div>}
+          </div>
+          <div className="row">
+            <button className="btn primary" disabled={!changed || !model} onClick={save}>
+              Dùng mô hình này
+            </button>
+            {provider === "anthropic" && <span className="small muted">Claude Opus 5.5 cho chất lượng cao nhất; Haiku 5.5 rẻ hơn nhiều.</span>}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function UsagePanel({
+  settings,
+  usage,
+  reload,
+  onMsg,
+}: {
+  settings: AiSettings;
+  usage: MonthUsage | null;
+  reload: () => void;
+  onMsg: (m: { kind: "ok" | "err"; text: string } | null) => void;
+}) {
+  const [usd, setUsd] = useState(settings.monthly_limit_usd == null ? "" : String(settings.monthly_limit_usd));
+  const [runs, setRuns] = useState(settings.monthly_limit_runs == null ? "" : String(settings.monthly_limit_runs));
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const num = (t: string) => (t.trim() === "" ? null : Number(t.replace(",", ".")));
+    const u = num(usd);
+    const r = num(runs);
+    if ((u !== null && (!Number.isFinite(u) || u < 0)) || (r !== null && (!Number.isInteger(r) || r < 0))) {
+      onMsg({ kind: "err", text: "Giới hạn phải là số không âm (số lần chạy là số nguyên)." });
+      return;
+    }
+    try {
+      await saveAiSettings({ ...settings, monthly_limit_usd: u, monthly_limit_runs: r });
+      onMsg({ kind: "ok", text: "Đã lưu giới hạn." });
+      reload();
+    } catch (err) {
+      onMsg({ kind: "err", text: (err as Error).message });
+    }
+  }
+
+  return (
+    <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <h2>Mức dùng tháng này</h2>
+      <div className="minis">
+        <div className="mini">
+          <b>{usage ? formatNumber(usage.runs) : "…"}</b>
+          <span>Lần chạy kỹ năng</span>
+        </div>
+        <div className="mini">
+          <b>{usage ? `${Number(usage.cost_usd).toFixed(3)} USD` : "…"}</b>
+          <span>Chi phí ước tính</span>
+        </div>
+        <div className="mini">
+          <b>{usage ? formatNumber(Number(usage.tokens)) : "…"}</b>
+          <span>Token đã dùng</span>
+        </div>
+      </div>
+      {!!usage?.runs_without_cost && (
+        <div className="small muted">
+          {usage.runs_without_cost} lần chạy bằng Gemini/DeepSeek không ước tính được chi phí. Xem hóa đơn trên trang của hãng.
+        </div>
+      )}
+      <form className="row" onSubmit={save}>
+        <label className="row" style={{ gap: 8 }}>
+          <span className="small">Tự dừng khi chạy quá</span>
+          <input className="input" inputMode="numeric" value={runs} onChange={(e) => setRuns(e.target.value)} placeholder="không giới hạn" style={{ width: 130 }} />
+          <span className="small">lần/tháng</span>
+        </label>
+        <label className="row" style={{ gap: 8 }}>
+          <span className="small">hoặc chi phí ước tính vượt</span>
+          <input className="input" inputMode="decimal" value={usd} onChange={(e) => setUsd(e.target.value)} placeholder="không giới hạn" style={{ width: 130 }} />
+          <span className="small">USD</span>
+        </label>
+        <button className="btn sm">Lưu</button>
+      </form>
+    </section>
   );
 }
