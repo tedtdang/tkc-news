@@ -170,8 +170,21 @@ export function cleanSourceUrl(raw: string): string | null {
   }
 }
 
+export function isYouTubeUrl(url: string): boolean {
+  try {
+    return /(^|\.)(youtube\.com|youtu\.be)$/.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function defaultSourceName(url: string): string {
   try {
+    if (isYouTubeUrl(url)) {
+      // Tên tạm; lần quét đầu sẽ đổi thành tên kênh thật.
+      const handle = new URL(url).pathname.match(/^\/(@[^/]+)/)?.[1];
+      return handle ? `YouTube · ${decodeURIComponent(handle)}` : "YouTube";
+    }
     return new URL(url).hostname.replace(/^www\./, "");
   } catch {
     return url;

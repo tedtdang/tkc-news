@@ -1,5 +1,8 @@
 // Lấy danh sách bài báo của một kênh nguồn: tự dò RSS → sitemap → đọc HTML.
 import {
+  isYouTube,
+  youtubeFeedFromPage,
+  youtubeFeedFromUrl,
   categoryFromUrl,
   discoverFeedLinks,
   extractArticleLinks,
@@ -28,6 +31,8 @@ export interface CollectResult {
   items: ParsedItem[];
   method: Exclude<Method, "auto">;
   feed_url: string | null;
+  /** Tên kênh (YouTube) đọc từ RSS, nếu có. */
+  title?: string | null;
 }
 
 export interface FetchResult {
@@ -96,6 +101,7 @@ const SITEMAP_PATHS = ["/news-sitemap.xml", "/sitemap_news.xml", "/sitemap-news.
 // method/feed_url là cách lấy đã dò được ở lần quét trước: thử lại trước cho nhanh,
 // nếu không được thì dò lại từ đầu.
 export async function collectSource(src: SourceInput, fetcher: Fetcher = defaultFetcher): Promise<CollectResult> {
+  if (isYouTube(src.url)) return await collectYouTube(src, fetcher);
   if (src.method === "rss" && src.feed_url) {
     const items = await readFeed(fetcher, src.feed_url);
     if (items.length) return finish(items, "rss", src.feed_url);
@@ -271,4 +277,25 @@ export async function listSections(siteUrl: string, fetcher: Fetcher = defaultFe
   ];
   if (!sections.length && !ok) throw new Error(home ? `Trang trả về lỗi ${home.status}.` : "Không mở được trang.");
   return { site: base, sections: sections.slice(0, 120) };
+}
+
+// ---------------------------------------------------------------------------
+// Kênh YouTube: mỗi kênh/playlist có RSS videos.xml (15 video mới nhất).
+// ---------------------------------------------------------------------------
+
+async function collectYouTube(src: SourceInput, fetcher: Fetcher): Promise<CollectResult> {
+  let feed = src.feed_url ?? youtubeFeedFromUrl(src.url);
+  if (!feed) {
+    const page = await fetcher(src.url).catch((e) => {
+      throw new Error(`Không mở được trang YouTube: ${e instanceof Error ? e.message : String(e)}`);
+    });
+    if (page.status < 200 || page.status >= 300) throw new Error(`YouTube trả về lỗi ${page.status}.`);
+    feed = youtubeFeedFromPage(page.body);
+    if (!feed) throw new Error("Không tìm thấy kênh YouTube ở link này. Hãy dán link trang kênh, ví dụ youtube.com/@tenkenh.");
+  }
+  const r = await tryGet(fetcher, feed);
+  const items = r && looksLikeFeed(r.body) ? parseFeed(r.body, r.url) : [];
+  if (!items.length) throw new Error("Kênh YouTube chưa có video nào, hoặc YouTube không trả về danh sách video.");
+  const title = r!.body.match(/<feed[\s\S]*?<title>([^<]{1,120})<\/title>/)?.[1]?.trim() ?? null;
+  return { ...finish(items.map((i) => ({ ...i, category: "Video" })), "rss", feed), title };
 }

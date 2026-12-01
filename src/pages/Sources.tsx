@@ -238,7 +238,7 @@ export default function Sources() {
             </button>
           </div>
           <p className="muted small" style={{ margin: 0 }}>
-            “Thêm cả trang” lấy tin mọi chuyên mục. “Chọn chuyên mục” để chỉ lấy những chuyên mục bạn quan tâm. Cũng có thể dán thẳng link chuyên mục hoặc link RSS.
+            “Thêm cả trang” lấy tin mọi chuyên mục. “Chọn chuyên mục” để chỉ lấy những chuyên mục bạn quan tâm. Cũng có thể dán thẳng link chuyên mục, link RSS, hoặc link kênh YouTube (youtube.com/@tenkenh).
           </p>
         </form>
 

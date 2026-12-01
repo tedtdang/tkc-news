@@ -201,7 +201,7 @@ export function parseFeed(body: string, baseUrl: string): ParsedItem[] {
     const url = href ? normalizeUrl(href, baseUrl) : null;
     if (!url || seen.has(url)) continue;
     seen.add(url);
-    const rawDesc = text(e.summary) || text(e.content);
+    const rawDesc = text(e.summary) || text(e.content) || text(e["media:group"]?.["media:description"]);
     out.push({
       url,
       title: stripHtml(text(e.title), 300) || titleFromSlug(url),
@@ -466,4 +466,36 @@ export function extractNavSections(html: string, baseUrl: string, max = 60): Sec
     if (out.size >= max) break;
   }
   return [...out.values()];
+}
+
+
+// ---------------------------------------------------------------------------
+// YouTube
+// ---------------------------------------------------------------------------
+
+export function isYouTube(url: string): boolean {
+  const h = hostOf(url);
+  return h === "youtube.com" || h === "m.youtube.com" || h === "youtu.be" || h === "music.youtube.com";
+}
+
+/** Link RSS của kênh/playlist nếu đọc được ngay từ đường link (không cần mở trang). */
+export function youtubeFeedFromUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.pathname.startsWith("/feeds/videos.xml")) return u.toString();
+    const list = u.searchParams.get("list");
+    if (list && u.pathname === "/playlist") return `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(list)}`;
+    const m = u.pathname.match(/^\/channel\/(UC[\w-]{22})/);
+    if (m) return `https://www.youtube.com/feeds/videos.xml?channel_id=${m[1]}`;
+  } catch { /* bỏ qua */ }
+  return null;
+}
+
+/** Tìm mã kênh (UC…) trong trang kênh YouTube. */
+export function youtubeFeedFromPage(html: string): string | null {
+  const direct = html.match(/https:\/\/www\.youtube\.com\/feeds\/videos\.xml\?channel_id=(UC[\w-]{22})/);
+  if (direct) return `https://www.youtube.com/feeds/videos.xml?channel_id=${direct[1]}`;
+  const id = html.match(/"(?:externalId|channelId|browseId)":"(UC[\w-]{22})"/)?.[1] ??
+    html.match(/<meta itemprop="(?:identifier|channelId)" content="(UC[\w-]{22})"/)?.[1];
+  return id ? `https://www.youtube.com/feeds/videos.xml?channel_id=${id}` : null;
 }

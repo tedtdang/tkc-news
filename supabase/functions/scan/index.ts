@@ -123,6 +123,8 @@ async function scanGroup(admin: any, group: SourceRow[]): Promise<ScanReport[]> 
         added = ins.data?.length ?? 0;
       }
       await admin.from("sources").update({
+        // Kênh YouTube: đổi tên mặc định thành tên kênh thật.
+        ...(result.title && /^YouTube( ·|$)/.test(s.name) ? { name: `YouTube · ${result.title}` } : {}),
         method: result.method,
         feed_url: result.feed_url,
         last_scan_at: now,

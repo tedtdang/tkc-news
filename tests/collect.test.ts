@@ -168,3 +168,42 @@ describe("chuyên mục – RSS giả", () => {
     expect(r.items.every((i) => i.url.includes("/politics/"))).toBe(true);
   });
 });
+
+describe("YouTube", () => {
+  const atom = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xmlns:yt="http://www.youtube.com/xml/schemas/2015">
+    <title>Kênh Thời Sự</title>
+    <entry><yt:videoId>abc123</yt:videoId><title>Bản tin sáng 1/12</title>
+      <link rel="alternate" href="https://www.youtube.com/watch?v=abc123"/>
+      <published>2026-12-01T01:00:00+00:00</published>
+      <media:group><media:title>Bản tin sáng 1/12</media:title>
+        <media:thumbnail url="https://i.ytimg.com/vi/abc123/hqdefault.jpg" width="480" height="360"/>
+        <media:description>Tin chính trong ngày: thời tiết, giao thông, kinh tế.</media:description></media:group></entry></feed>`;
+
+  it("dò kênh từ link @tenkenh và đọc video", async () => {
+    const pages: Record<string, string> = {
+      "https://www.youtube.com/@kenhthoisu": '<html><script>var x = {"externalId":"UC1234567890123456789012"}</script></html>',
+      "https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012": atom,
+    };
+    const fetcher = async (url: string) => (pages[url] ? { status: 200, body: pages[url], url } : { status: 404, body: "", url });
+    const r = await collectSource({ url: "https://www.youtube.com/@kenhthoisu", method: "auto", feed_url: null }, fetcher);
+    expect(r.feed_url).toBe("https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012");
+    expect(r.items[0]).toMatchObject({
+      url: "https://www.youtube.com/watch?v=abc123",
+      title: "Bản tin sáng 1/12",
+      summary: "Tin chính trong ngày: thời tiết, giao thông, kinh tế.",
+      image_url: "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
+      category: "Video",
+    });
+  });
+
+  it("đọc thẳng link /channel/UC… và playlist", async () => {
+    const calls: string[] = [];
+    const fetcher = async (url: string) => { calls.push(url); return { status: 200, body: atom, url }; };
+    await collectSource({ url: "https://www.youtube.com/channel/UC1234567890123456789012/videos", method: "auto", feed_url: null }, fetcher);
+    await collectSource({ url: "https://www.youtube.com/playlist?list=PLxyz", method: "auto", feed_url: null }, fetcher);
+    expect(calls).toEqual([
+      "https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012",
+      "https://www.youtube.com/feeds/videos.xml?playlist_id=PLxyz",
+    ]);
+  });
+});

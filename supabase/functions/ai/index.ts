@@ -4,7 +4,7 @@
 //   models      – danh sách mô hình của một hãng (dùng key đã lưu)
 //   run         – chạy một kỹ năng trên một bài đã lưu, ghi kết quả vào ai_results
 import { defaultFetcher } from "../_shared/collect.ts";
-import { extractArticleText } from "../_shared/parse.ts";
+import { extractArticleText, isYouTube } from "../_shared/parse.ts";
 import { isProvider, listModels, runOn, SkillError, validateKeyFormat, type Provider } from "../_shared/providers.ts";
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
 
@@ -89,11 +89,16 @@ Deno.serve(async (req) => {
         // Lấy nội dung bài; nếu trang chặn thì dùng tiêu đề + mô tả có sẵn.
         let text = "";
         let truncated = false;
-        try {
-          const page = await defaultFetcher(art.url);
-          if (page.status >= 200 && page.status < 300) ({ text, truncated } = extractArticleText(page.body));
-        } catch { /* bỏ qua, dùng mô tả */ }
-        if (text.length < 200 && art.summary) text = [art.summary, text].filter(Boolean).join("\n\n");
+        if (isYouTube(art.url)) {
+          // Video: chỉ có tiêu đề và phần mô tả, không có lời thoại.
+          text = `(Đây là video YouTube. Chỉ có tiêu đề và phần mô tả của video, không có lời nói trong video.)\n\n${art.summary ?? ""}`;
+        } else {
+          try {
+            const page = await defaultFetcher(art.url);
+            if (page.status >= 200 && page.status < 300) ({ text, truncated } = extractArticleText(page.body));
+          } catch { /* bỏ qua, dùng mô tả */ }
+          if (text.length < 200 && art.summary) text = [art.summary, text].filter(Boolean).join("\n\n");
+        }
 
         const base = {
           user_id: user.id,

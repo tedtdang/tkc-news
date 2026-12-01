@@ -11,6 +11,7 @@ import {
   setSavedMany,
   groupNamesByArticle,
   feedCategories,
+  isYouTubeUrl,
   type FeedFilters,
   type FeedItem,
   type FeedStats,
@@ -387,12 +388,18 @@ export default function Feed() {
                   {it.category}
                 </button>
               )}
-              {it.image_url && <span className="tag">Có ảnh</span>}
+              {isYouTubeUrl(it.url) ? <span className="tag video">▶ Video</span> : it.image_url && <span className="tag">Có ảnh</span>}
               {it.saved && <span className="tag green">Đã lưu · chờ xử lý AI</span>}
               {(groupTags.get(it.article_id) ?? []).map((g) => (
                 <span key={g} className="tag group">▣ {g}</span>
               ))}
             </div>
+            {isYouTubeUrl(it.url) && it.image_url && (
+              <a className="video-thumb" href={it.url} target="_blank" rel="noopener noreferrer" onClick={() => !it.is_read && toggleRead(it, true)} aria-label={`Xem video: ${it.title}`}>
+                <img src={it.image_url} alt="" loading="lazy" />
+                <span className="play" aria-hidden="true">▶</span>
+              </a>
+            )}
             <h3 className="card-title">
               <a href={it.url} target="_blank" rel="noopener noreferrer" onClick={() => !it.is_read && toggleRead(it, true)}>
                 {it.title}
