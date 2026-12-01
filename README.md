@@ -1,6 +1,6 @@
 # TKC News
 
-Web app đọc tin tức cho nhóm nhỏ. Mỗi người tự quản lý danh sách trang báo của mình, app tự quét tin mỗi 30 phút, đếm số tin theo từng nguồn và ghi nhớ tin nào đã đọc hoặc đã lưu.
+Web app đọc tin tức cho nhóm nhỏ. Mỗi người tự quản lý danh sách trang báo của mình, bấm nút là app quét tin, đếm số tin theo từng nguồn và ghi nhớ tin nào đã đọc hoặc đã lưu.
 
 **Bước 1 (đã xong):** đăng nhập theo lời mời, kênh nguồn, quét tin, đếm tin, lọc, đánh dấu đã đọc/lưu.
 **Bước 2 (sắp làm):** kỹ năng AI (tóm tắt, dịch…) với API key riêng của mỗi người, tab "Đã xử lý".
@@ -11,7 +11,7 @@ Web app đọc tin tức cho nhóm nhỏ. Mỗi người tự quản lý danh s�
 | Thư mục | Nội dung |
 |---|---|
 | `src/` | Giao diện web (React + TypeScript + Vite) |
-| `supabase/migrations/` | Cơ sở dữ liệu: bảng, quyền truy cập riêng từng người (Row Level Security), hàm đếm/lọc tin, lịch quét tự động |
+| `supabase/migrations/` | Cơ sở dữ liệu: bảng, quyền truy cập riêng từng người (Row Level Security), hàm đếm/lọc tin, dọn tin cũ mỗi đêm |
 | `supabase/functions/scan` | Quét tin: tự dò RSS → sitemap → đọc link trên trang |
 | `supabase/functions/admin-users` | Quản trị viên tạo/xóa tài khoản, đặt lại mật khẩu |
 | `supabase/functions/bootstrap` | Tạo tài khoản quản trị viên đầu tiên (chỉ khi chưa có ai) |

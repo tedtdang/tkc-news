@@ -175,7 +175,7 @@ export default function Sources() {
         <div>
           <h1>Kênh nguồn ({sources.length})</h1>
           <div className="muted" style={{ marginTop: 6 }}>
-            {formatNumber(total24h)} tin trong 24 giờ qua · tự động quét mỗi 30 phút · lần gần nhất {formatTime(lastScan)}
+            {formatNumber(total24h)} tin trong 24 giờ qua · lần quét gần nhất {formatTime(lastScan)}
           </div>
         </div>
         <button className="btn primary" onClick={scanAll} disabled={!!busy || sources.length === 0}>
