@@ -10,6 +10,7 @@ import {
   setSaved,
   setSavedMany,
   groupNamesByArticle,
+  feedCategories,
   type FeedFilters,
   type FeedItem,
   type FeedStats,
@@ -33,6 +34,7 @@ export default function Feed() {
   const [notice, setNotice] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [groupTags, setGroupTags] = useState<Map<number, string[]>>(new Map());
+  const [categories, setCategories] = useState<{ category: string; total: number }[]>([]);
   const reqId = useRef(0);
   const keyOf = (it: FeedItem) => `${it.source_id}:${it.article_id}`;
 
@@ -68,6 +70,7 @@ export default function Feed() {
 
   useEffect(() => {
     listSources().then(setSources).catch(() => {});
+    feedCategories().then(setCategories).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -108,6 +111,7 @@ export default function Feed() {
           (failed.length ? ` ${failed.length} kênh bị lỗi: ${failed.map((f) => f.name).join(", ")} (xem trang Kênh nguồn).` : ""),
       });
       setSources(await listSources());
+      feedCategories().then(setCategories).catch(() => {});
       await load(filters);
     } catch (e) {
       setNotice({ kind: "err", text: `Quét thất bại: ${(e as Error).message}` });
@@ -257,6 +261,14 @@ export default function Feed() {
             <option key={t}>{t}</option>
           ))}
         </select>
+        <select className="select" aria-label="Chuyên mục" value={filters.category} onChange={(e) => set("category", e.target.value)}>
+          <option value="">Mọi chuyên mục</option>
+          {categories.map((c) => (
+            <option key={c.category} value={c.category}>
+              {c.category} ({formatNumber(Number(c.total))})
+            </option>
+          ))}
+        </select>
         <select className="select" aria-label="Nguồn" value={filters.source} onChange={(e) => set("source", e.target.value)}>
           <option value="">Mọi nguồn</option>
           {sources.map((s) => (
@@ -370,6 +382,11 @@ export default function Feed() {
             <div className="tags">
               {!it.is_read && <span className="tag new">MỚI</span>}
               {it.topic && <span className="tag topic">{it.topic}</span>}
+              {it.category && it.category !== it.topic && (
+                <button className="tag cat" onClick={() => set("category", it.category!)} title="Lọc theo chuyên mục này">
+                  {it.category}
+                </button>
+              )}
               {it.image_url && <span className="tag">Có ảnh</span>}
               {it.saved && <span className="tag green">Đã lưu · chờ xử lý AI</span>}
               {(groupTags.get(it.article_id) ?? []).map((g) => (

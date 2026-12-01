@@ -2,7 +2,7 @@
 // - Người dùng gọi (có token đăng nhập): quét các kênh của người đó, hoặc một kênh nếu gửi source_id.
 // - Lịch tự động gọi (header x-cron-secret): quét tất cả kênh đang bật của mọi người.
 // Cùng một trang báo được nhiều người theo dõi thì chỉ tải một lần.
-import { collectSource, type Method } from "../_shared/collect.ts";
+import { collectSource, listSections, type Method } from "../_shared/collect.ts";
 import { hostOf } from "../_shared/parse.ts";
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
 
@@ -13,6 +13,7 @@ interface SourceRow {
   url: string;
   method: Method;
   feed_url: string | null;
+  section: string | null;
 }
 
 interface ScanReport {
@@ -33,10 +34,24 @@ Deno.serve(async (req) => {
 
   const admin = adminClient();
   const body = await req.json().catch(() => ({}));
+
+  // Dò chuyên mục của một trang báo (người dùng đã đăng nhập).
+  if (body.action === "sections") {
+    const user = await callerUser(req, admin);
+    if (!user) return json({ error: "Chưa đăng nhập" }, 401);
+    try {
+      const url = new URL(String(body.url ?? ""));
+      if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("bad");
+      return json(await listSections(url.toString()));
+    } catch (e) {
+      const msg = e instanceof Error && e.message !== "bad" && !e.message.startsWith("Invalid URL") ? e.message : "Đường link không hợp lệ.";
+      return json({ error: msg }, 400);
+    }
+  }
   const cronSecret = Deno.env.get("CRON_SECRET");
   const isCron = !!cronSecret && req.headers.get("x-cron-secret") === cronSecret;
 
-  let query = admin.from("sources").select("id,user_id,name,url,method,feed_url");
+  let query = admin.from("sources").select("id,user_id,name,url,method,feed_url,section");
   if (isCron) {
     query = query.eq("enabled", true);
   } else {
@@ -75,7 +90,7 @@ async function scanGroup(admin: any, group: SourceRow[]): Promise<ScanReport[]> 
   const lead = group.find((s) => s.feed_url) ?? group[0];
   const now = new Date().toISOString();
   try {
-    const result = await collectSource({ url: lead.url, method: lead.method, feed_url: lead.feed_url });
+    const result = await collectSource({ url: lead.url, method: lead.method, feed_url: lead.feed_url, section: !!lead.section });
 
     const rows = result.items.map((it) => ({
       url: it.url,
@@ -84,6 +99,7 @@ async function scanGroup(admin: any, group: SourceRow[]): Promise<ScanReport[]> 
       summary: it.summary,
       image_url: it.image_url,
       published_at: it.published_at,
+      category: it.category ?? null,
     }));
     const idByUrl = new Map<string, number>();
     if (rows.length) {

@@ -8,6 +8,8 @@ export interface ParsedItem {
   summary: string | null;
   image_url: string | null;
   published_at: string | null;
+  /** Chuyên mục của bài, nếu đoán được (từ RSS hoặc đường link). */
+  category?: string | null;
 }
 
 export interface SitemapRef {
@@ -186,6 +188,7 @@ export function parseFeed(body: string, baseUrl: string): ParsedItem[] {
       summary: rawDesc ? stripHtml(rawDesc) || null : null,
       image_url: mediaUrl(it, url) ?? (rawDesc ? firstImg(decodeEntities(rawDesc), url) : null),
       published_at: parseDate(text(it.pubDate) || text(it["dc:date"]) || text(it.published)),
+      category: categoryFromUrl(url) ?? firstCategory([...arr(it.category).map(text), text(it["dc:subject"])]),
     });
   }
 
@@ -205,6 +208,8 @@ export function parseFeed(body: string, baseUrl: string): ParsedItem[] {
       summary: rawDesc ? stripHtml(rawDesc) || null : null,
       image_url: mediaUrl(e, url) ?? (rawDesc ? firstImg(decodeEntities(rawDesc), url) : null),
       published_at: parseDate(text(e.published) || text(e.updated)),
+      // deno-lint-ignore no-explicit-any
+      category: categoryFromUrl(url) ?? firstCategory(arr(e.category).map((c: any) => c?.["@_label"] ?? c?.["@_term"] ?? text(c))),
     });
   }
   return out;
@@ -245,6 +250,7 @@ export function parseSitemap(body: string, baseUrl: string): SitemapResult {
         summary: null,
         image_url: img ? normalizeUrl(text(img?.["image:loc"]), url) : null,
         published_at: parseDate(text(news?.["news:publication_date"]) || text(u?.lastmod)),
+        category: categoryFromUrl(url),
       });
     }
     return { kind: "urlset", items };
@@ -310,6 +316,7 @@ export function extractArticleLinks(html: string, baseUrl: string, max = 60): Pa
     summary: null,
     image_url: null,
     published_at: null,
+    category: categoryFromUrl(url),
   }));
 }
 
@@ -344,4 +351,119 @@ export function extractArticleText(html: string): { text: string; truncated: boo
   const truncated = text.length > MAX_ARTICLE_CHARS;
   if (truncated) text = text.slice(0, MAX_ARTICLE_CHARS).replace(/\s+\S*$/, "");
   return { text, truncated };
+}
+
+
+// ---------------------------------------------------------------------------
+// Chuyên mục
+// ---------------------------------------------------------------------------
+
+/** Làm gọn tên chuyên mục lấy từ RSS (bỏ mã máy, chuỗi quá dài; chữ hoa đầu). */
+export function cleanCategory(raw: string): string | null {
+  let t = stripHtml(raw, 200).replace(/\s+/g, " ").trim();
+  if (t.includes("/")) t = t.split("/").filter(Boolean).pop() ?? "";
+  if (/^[a-z0-9]+(-[a-z0-9]+)+$/.test(t)) t = t.replace(/-/g, " ");
+  if (t.length < 2 || t.length > 40 || /^\d+$/.test(t)) return null;
+  if (/[0-9a-f]{8}[- ][0-9a-f]{4}/i.test(t) || /^[0-9a-f]{16,}$/i.test(t)) return null; // mã máy (GUID)
+  return t[0].toUpperCase() + t.slice(1);
+}
+
+function firstCategory(list: string[]): string | null {
+  for (const c of list) {
+    const v = c ? cleanCategory(c) : null;
+    if (v) return v;
+  }
+  return null;
+}
+
+/** Tên dễ đọc từ đường link của RSS chuyên mục: …/the-gioi/feed → "The gioi", …/politics.xml → "Politics". */
+export function nameFromFeedUrl(url: string): string {
+  try {
+    const segs = new URL(url).pathname.split("/").filter(Boolean)
+      .map((x) => x.replace(/\.(rss|xml)$/i, ""))
+      .filter((x) => !/^(feed|rss|atom|feeds|google-publisher|index)$/i.test(x));
+    const last = segs.pop();
+    if (!last || /^(latest|home|all|tin-moi-nhat|trang-chu)$/i.test(last)) return "Tất cả tin mới";
+    const w = decodeURIComponent(last).replace(/[-_]+/g, " ");
+    return w[0].toUpperCase() + w.slice(1);
+  } catch {
+    return url;
+  }
+}
+
+const JUNK_SECTION = /(donat|advertis|register|news tips|send tips|privacy|subscri|newsletter|support|tip line|inquir|censor|help|login|log in|sign in|sign up|ad free|ad-free|shop|store|careers|terms|about|contact|liên hệ|quảng cáo|đăng nhập|đăng ký|^home$|^trang chủ$|^menu$|^more$|^xem thêm$)/i;
+
+const NOT_CATEGORY = new Set([
+  "news", "tin-tuc", "tin", "article", "articles", "story", "stories", "amp", "en", "vi", "post", "posts", "p",
+  "a", "content", "detail", "chi-tiet", "bai-viet", "index", "www", "m", "mobile", "video", "videos",
+]);
+
+/** Đoán chuyên mục từ phần đầu đường link, ví dụ foxnews.com/politics/… → "Politics". */
+export function categoryFromUrl(url: string): string | null {
+  try {
+    const segs = new URL(url).pathname.split("/").filter(Boolean);
+    if (segs.length < 2) return null;
+    let seg = segs[0].toLowerCase();
+    if (seg === "category" || seg === "section" || seg === "chuyen-muc") seg = (segs[1] ?? "").toLowerCase();
+    if (!/^[a-z][a-z-]{1,30}$/.test(seg) || NOT_CATEGORY.has(seg)) return null;
+    const words = seg.replace(/-/g, " ");
+    return words[0].toUpperCase() + words.slice(1);
+  } catch {
+    return null;
+  }
+}
+
+export interface SectionOption {
+  name: string;
+  url: string;
+  feed_url: string | null;
+}
+
+const FEED_HREF = /(\.rss|\.xml|\/rss\/?|\/feed\/?|\/atom\/?)(\?.*)?$/i;
+
+/** Trang liệt kê RSS (ví dụ vietnamnet.vn/rss): mỗi link .rss là một chuyên mục. */
+export function extractRssIndex(html: string, baseUrl: string): SectionOption[] {
+  const out = new Map<string, SectionOption>();
+  for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = m[1].match(/href\s*=\s*["']([^"']+)["']/i)?.[1];
+    if (!href || !FEED_HREF.test(href)) continue;
+    const feed = normalizeUrl(href, baseUrl);
+    if (!feed || /sitemap/i.test(feed)) continue;
+    let name = stripHtml(m[2], 80);
+    if (!name || /^(rss|xml|feed|atom|subscribe)$/i.test(name) || name.length > 60) {
+      name = stripHtml(m[1].match(/title\s*=\s*["']([^"']+)["']/i)?.[1] ?? "", 80);
+    }
+    name = name.replace(/^rss\s*[-:|]?\s*/i, "").trim();
+    if (/^https?:\/\//i.test(name) || name.includes("/")) name = nameFromFeedUrl(feed);
+    if (name.length < 2 || name.length > 60 || /^(rss|xml|feed|atom)$/i.test(name) || JUNK_SECTION.test(name)) continue;
+    if (!out.has(feed)) out.set(feed, { name, url: feed, feed_url: feed });
+  }
+  return [...out.values()];
+}
+
+/** Link chuyên mục trên menu của trang (trong <nav>/<header>, hoặc cả trang nếu không có). */
+export function extractNavSections(html: string, baseUrl: string, max = 60): SectionOption[] {
+  const baseHost = hostOf(baseUrl);
+  const blocks = [...html.matchAll(/<(nav|header)\b[\s\S]*?<\/\1>/gi)].map((m) => m[0]);
+  const scope = blocks.length ? blocks.join("\n") : html;
+  const out = new Map<string, SectionOption>();
+  for (const m of scope.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = m[1].match(/href\s*=\s*["']([^"']+)["']/i)?.[1];
+    if (!href || /^(#|mailto:|tel:|javascript:)/i.test(href)) continue;
+    const url = normalizeUrl(href, baseUrl);
+    if (!url || hostOf(url) !== baseHost) continue;
+    const u = new URL(url);
+    if (u.search) continue;
+    const segs = u.pathname.split("/").filter(Boolean);
+    const isCat = segs.length === 1 || (segs.length === 2 && /^(category|section|chuyen-muc|tag)$/i.test(segs[0]) === true && segs[0].toLowerCase() !== "tag");
+    if (!isCat) continue;
+    const last = segs[segs.length - 1].replace(/\.(s?html?|htm)$/i, "");
+    if (!/^[a-z0-9][a-z0-9-]{1,40}$/i.test(last) || /\d{4,}/.test(last)) continue;
+    if (SKIP_PATH.test("/" + last + "/") || /^(rss|feed|lien-he|contact|about|login|dang-ky|register|subscribe|newsletter|podcasts?|games?|shop|store|weather|thoi-tiet)$/i.test(last)) continue;
+    const name = stripHtml(m[2], 80) || stripHtml(m[1].match(/title\s*=\s*["']([^"']+)["']/i)?.[1] ?? "", 80);
+    if (name.length < 2 || name.length > 40 || JUNK_SECTION.test(name)) continue;
+    if (!out.has(url)) out.set(url, { name, url, feed_url: null });
+    if (out.size >= max) break;
+  }
+  return [...out.values()];
 }

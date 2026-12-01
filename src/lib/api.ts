@@ -13,6 +13,8 @@ export interface Source {
   last_status: "ok" | "error" | null;
   last_error: string | null;
   last_found: number | null;
+  site: string | null;
+  section: string | null;
   created_at: string;
 }
 
@@ -31,6 +33,7 @@ export interface FeedItem {
   saved: boolean;
   source_name: string;
   topic: string | null;
+  category: string | null;
   url: string;
   host: string;
   title: string;
@@ -50,9 +53,10 @@ export interface FeedFilters {
   to: string; // yyyy-mm-dd
   status: ReadStatus;
   media: boolean;
+  category: string;
 }
 
-export const emptyFilters: FeedFilters = { q: "", source: "", topic: "", from: "", to: "", status: "all", media: false };
+export const emptyFilters: FeedFilters = { q: "", source: "", topic: "", from: "", to: "", status: "all", media: false, category: "" };
 
 export interface FeedStats {
   total: number;
@@ -103,6 +107,7 @@ function feedArgs(f: FeedFilters) {
     p_to: localDayStart(f.to, 1),
     p_status: f.status,
     p_media: f.media,
+    p_category: f.category || null,
   };
 }
 
@@ -173,11 +178,25 @@ export function defaultSourceName(url: string): string {
   }
 }
 
-export async function addSources(rows: { url: string; name?: string; topic?: string }[]): Promise<Source[]> {
+export interface NewSource {
+  url: string;
+  name?: string;
+  topic?: string;
+  /** Kênh là một chuyên mục của trang báo. */
+  section?: string | null;
+  site?: string | null;
+  feed_url?: string | null;
+}
+
+export async function addSources(rows: NewSource[]): Promise<Source[]> {
   const payload = rows.map((r) => ({
     url: r.url,
     name: r.name?.trim() || defaultSourceName(r.url),
     topic: r.topic?.trim() || null,
+    section: r.section?.trim() || null,
+    site: r.site ?? null,
+    feed_url: r.feed_url ?? null,
+    method: r.feed_url ? ("rss" as const) : ("auto" as const),
   }));
   const res = await supabase.from("sources").upsert(payload, { onConflict: "user_id,url", ignoreDuplicates: true }).select();
   return check(res) as Source[];
@@ -502,4 +521,19 @@ export async function resultsByArticle(articleIds: number[]): Promise<Map<number
   ) as AiResult[];
   for (const r of rows) if (r.article_id != null) map.set(r.article_id, [...(map.get(r.article_id) ?? []), r]);
   return map;
+}
+
+// ---------------------------------------------------------------- Chuyên mục
+export interface SectionOption {
+  name: string;
+  url: string;
+  feed_url: string | null;
+}
+
+export async function listSections(url: string): Promise<{ site: string; sections: SectionOption[] }> {
+  return invoke("scan", { action: "sections", url });
+}
+
+export async function feedCategories(): Promise<{ category: string; total: number }[]> {
+  return check(await supabase.rpc("feed_categories")) as { category: string; total: number }[];
 }

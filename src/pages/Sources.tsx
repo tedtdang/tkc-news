@@ -7,9 +7,11 @@ import {
   scan,
   sourceStats,
   updateSource,
+  type NewSource,
   type Source,
   type SourceStat,
 } from "../lib/api";
+import SectionPicker from "../components/SectionPicker";
 import { formatNumber, formatTime, methodLabel } from "../lib/format";
 import { IconRefresh } from "../components/Icons";
 
@@ -25,6 +27,7 @@ export default function Sources() {
   const [topic, setTopic] = useState("");
   const [bulk, setBulk] = useState("");
   const [bulkTopic, setBulkTopic] = useState("");
+  const [picker, setPicker] = useState<{ url: string; topic: string } | null>(null);
 
   const reload = useCallback(async () => {
     const [s, st] = await Promise.all([listSources(), sourceStats()]);
@@ -44,10 +47,11 @@ export default function Sources() {
   const total24h = [...stats.values()].reduce((n, s) => n + Number(s.last_24h), 0);
   const lastScan = sources.reduce<string | null>((m, s) => (s.last_scan_at && (!m || s.last_scan_at > m) ? s.last_scan_at : m), null);
 
-  async function addAndScan(rows: { url: string; name?: string; topic?: string }[]) {
+  async function addAndScan(rows: NewSource[], disableId: string | null = null) {
     setBusy("add");
     try {
       const added = await addSources(rows);
+      if (disableId) await updateSource(disableId, { enabled: false });
       const skipped = rows.length - added.length;
       setNotice({
         kind: "info",
@@ -216,13 +220,25 @@ export default function Sources() {
               <input className="input" list="topics" placeholder="VD: Chính trị Hoa Kỳ" value={topic} onChange={(e) => setTopic(e.target.value)} />
             </label>
           </div>
-          <div>
+          <div className="row">
             <button className="btn primary" type="submit" disabled={!!busy}>
-              Thêm và quét
+              Thêm cả trang và quét
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={!!busy}
+              onClick={() => {
+                const clean = cleanSourceUrl(url);
+                if (!clean) setNotice({ kind: "err", text: "Nhập đường link trang báo trước, ví dụ https://vietnamnet.vn" });
+                else setPicker({ url: clean, topic });
+              }}
+            >
+              Chọn chuyên mục…
             </button>
           </div>
           <p className="muted small" style={{ margin: 0 }}>
-            Có thể dán link trang chủ, link chuyên mục hoặc link RSS. App tự tìm cách lấy tin.
+            “Thêm cả trang” lấy tin mọi chuyên mục. “Chọn chuyên mục” để chỉ lấy những chuyên mục bạn quan tâm. Cũng có thể dán thẳng link chuyên mục hoặc link RSS.
           </p>
         </form>
 
@@ -246,6 +262,17 @@ export default function Sources() {
           </div>
         </form>
       </section>
+
+      {picker && (
+        <SectionPicker
+          key={picker.url}
+          siteUrl={picker.url}
+          topic={picker.topic}
+          existing={sources}
+          onAdd={(rows, disableId) => addAndScan(rows, disableId)}
+          onClose={() => setPicker(null)}
+        />
+      )}
 
       <div className="row between">
         <h2>Danh sách kênh</h2>
@@ -282,7 +309,9 @@ export default function Sources() {
                 return (
                   <tr key={s.id} className={s.enabled ? undefined : "disabled"}>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{s.name}</div>
+                      <div style={{ fontWeight: 600 }}>
+                        {s.name} {s.section ? <span className="tag topic">Chuyên mục</span> : null}
+                      </div>
                       <a className="url" href={s.url} target="_blank" rel="noopener noreferrer">
                         {s.url}
                       </a>
@@ -330,6 +359,18 @@ export default function Sources() {
                     </td>
                     <td>
                       <div className="actions">
+                        {!s.section && (
+                          <button
+                            className="btn sm"
+                            onClick={() => {
+                              setPicker({ url: s.url, topic: s.topic ?? "" });
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                            }}
+                            disabled={!!busy}
+                          >
+                            Chuyên mục…
+                          </button>
+                        )}
                         <button className="btn sm" onClick={() => scanOne(s)} disabled={!!busy}>
                           {busy === s.id ? "Đang quét…" : "Quét"}
                         </button>

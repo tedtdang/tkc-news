@@ -74,3 +74,97 @@ describe("collectSource", () => {
       .rejects.toThrow("Trang chặn truy cập tự động (403).");
   });
 });
+
+import { listSections } from "../supabase/functions/_shared/collect.ts";
+import { categoryFromUrl, extractNavSections, extractRssIndex, parseFeed } from "../supabase/functions/_shared/parse.ts";
+
+describe("chuyên mục", () => {
+  it("đoán chuyên mục từ link và từ RSS", () => {
+    expect(categoryFromUrl("https://www.foxnews.com/politics/some-story")).toBe("Politics");
+    expect(categoryFromUrl("https://www.breitbart.com/politics/2026/12/01/x/")).toBe("Politics");
+    expect(categoryFromUrl("https://www.thegatewaypundit.com/2026/12/story/")).toBeNull();
+    expect(categoryFromUrl("https://vietnamnet.vn/bai-viet-123.html")).toBeNull();
+    expect(categoryFromUrl("https://site.com/category/world-news/story")).toBe("World news");
+    const [it] = parseFeed('<rss><channel><item><title>T</title><link>https://a.com/x-1.html</link><category><![CDATA[Thời sự]]></category></item></channel></rss>', "https://a.com/rss");
+    expect(it.category).toBe("Thời sự");
+  });
+
+  it("đọc trang danh sách RSS", () => {
+    const html = `<ul><li><a href="/rss/thoi-su.rss">Thời sự</a></li><li><a href="/rss/the-gioi.rss" title="Thế giới">RSS</a></li>
+      <li><a href="https://feeds.example.com/kinh-doanh.xml">RSS - Kinh doanh</a></li><li><a href="/sitemap.xml">Sitemap</a></li></ul>`;
+    expect(extractRssIndex(html, "https://vnn.vn/rss").map((s) => [s.name, s.feed_url])).toEqual([
+      ["Thời sự", "https://vnn.vn/rss/thoi-su.rss"],
+      ["Thế giới", "https://vnn.vn/rss/the-gioi.rss"],
+      ["Kinh doanh", "https://feeds.example.com/kinh-doanh.xml"],
+    ]);
+  });
+
+  it("đọc menu chuyên mục", () => {
+    const html = `<header><nav><a href="/">Trang chủ</a><a href="/thoi-su">Thời sự</a><a href="/the-gioi/">Thế giới</a>
+      <a href="/category/politics/">Politics</a><a href="/tag/abc">Tag ABC</a><a href="/lien-he">Liên hệ</a>
+      <a href="https://other.com/x">Khác</a><a href="/bai-viet-dai-123456.html">Một bài báo dài</a></nav></header><a href="/footer-link">Footer</a>`;
+    expect(extractNavSections(html, "https://site.vn/").map((s) => s.name)).toEqual(["Thời sự", "Thế giới", "Politics"]);
+  });
+
+  it("listSections: ưu tiên trang RSS, thêm mục menu chưa có", async () => {
+    const pages: Record<string, string> = {
+      "https://vnn.vn/": '<header><a href="/thoi-su">Thời sự</a><a href="/giai-tri">Giải trí</a></header><footer><a href="/rss-feeds.html">RSS</a></footer>',
+      "https://vnn.vn/rss-feeds.html": '<a href="/rss/thoi-su.rss">Thời sự</a><a href="/rss/the-gioi.rss">Thế giới</a><a href="/rss/kinh-doanh.rss">Kinh doanh</a>',
+    };
+    const fetcher = async (url: string) => (pages[url] ? { status: 200, body: pages[url], url } : { status: 404, body: "", url });
+    const r = await listSections("https://vnn.vn/", fetcher);
+    expect(r.sections.map((s) => [s.name, !!s.feed_url])).toEqual([
+      ["Thời sự", true], ["Thế giới", true], ["Kinh doanh", true], ["Giải trí", false],
+    ]);
+  });
+
+  it("quét một chuyên mục: dùng RSS riêng, không lấy RSS cả trang", async () => {
+    const feed = (n: string) => `<rss><channel><item><title>${n}</title><link>https://wp.com/${n}-story-here/</link></item></channel></rss>`;
+    const pages: Record<string, string> = {
+      "https://wp.com/category/politics/": '<head><link type="application/rss+xml" href="https://wp.com/feed/"><link type="application/rss+xml" href="https://wp.com/category/politics/feed/"></head>',
+      "https://wp.com/category/politics/feed/": feed("politics"),
+      "https://wp.com/feed/": feed("all"),
+    };
+    const fetcher = async (url: string) => (pages[url] ? { status: 200, body: pages[url], url } : { status: 404, body: "", url });
+    const r = await collectSource({ url: "https://wp.com/category/politics/", method: "auto", feed_url: null, section: true }, fetcher);
+    expect(r.feed_url).toBe("https://wp.com/category/politics/feed/");
+    expect(r.items[0].title).toBe("politics");
+  });
+});
+
+describe("chuyên mục – các trường hợp thật", () => {
+  it("bỏ mã GUID trong RSS, lấy chuyên mục từ link", () => {
+    const [it] = parseFeed('<rss><channel><item><title>T</title><link>https://www.foxnews.com/sports/x-story</link><category>06f7ff95-c440-5729-a9b1-28722f1eef9d</category><category>fox-news/sports/nfl</category></item></channel></rss>', "https://x.com/rss");
+    expect(it.category).toBe("Sports");
+    const [it2] = parseFeed('<rss><channel><item><title>T</title><link>https://www.foxnews.com/sports/x-story</link><category>06f7ff95-c440-5729-a9b1-28722f1eef9d</category></item></channel></rss>', "https://x.com/rss");
+    expect(it2.category).toBe("Sports");
+  });
+
+  it("đặt tên RSS khi chữ của link là đường link, lấy tên có dấu từ menu", async () => {
+    const pages: Record<string, string> = {
+      "https://tt.net/": '<header><a href="/the-gioi">Thế giới</a><a href="/donate">Please Donate</a><a href="/home">Home</a></header><a href="/rss">RSS</a>',
+      "https://tt.net/rss": '<a href="https://tt.net/feed">https://tt.net/feed</a><a href="https://tt.net/the-gioi/feed">https://tt.net/the-gioi/feed</a><a href="https://tt.net/kinh-te/feed">https://tt.net/kinh-te/feed</a>',
+    };
+    const fetcher = async (url: string) => (pages[url] ? { status: 200, body: pages[url], url } : { status: 404, body: "", url });
+    const r = await listSections("https://tt.net/", fetcher);
+    expect(r.sections.map((s) => s.name)).toEqual(["Tất cả tin mới", "Thế giới", "Kinh te"]);
+  });
+});
+
+describe("chuyên mục – RSS giả", () => {
+  it("bỏ RSS trả về tin cả trang, đọc trang chuyên mục thay thế", async () => {
+    const mixed = `<rss><channel>${["sports", "weather", "politics", "sports", "media", "world"].map((c, i) =>
+      `<item><title>t${i}</title><link>https://bb.com/${c}/2026/12/01/story-${i}/</link></item>`).join("")}</channel></rss>`;
+    const sectionPage = ["politics", "politics", "politics", "sports", "politics", "tech"].map((c, i) =>
+      `<a href="/${c}/2026/12/01/a-long-story-${i}/">A long headline for story number ${i}</a>`).join("");
+    const pages: Record<string, string> = {
+      "https://bb.com/politics/": sectionPage,
+      "https://bb.com/politics/feed/": mixed,
+    };
+    const fetcher = async (url: string) => (pages[url] ? { status: 200, body: pages[url], url } : { status: 404, body: "", url });
+    const r = await collectSource({ url: "https://bb.com/politics/", method: "auto", feed_url: null, section: true }, fetcher);
+    expect(r.method).toBe("html");
+    expect(r.items).toHaveLength(4);
+    expect(r.items.every((i) => i.url.includes("/politics/"))).toBe(true);
+  });
+});

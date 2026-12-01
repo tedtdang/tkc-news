@@ -55,6 +55,7 @@ describe("parseFeed", () => {
       summary: "Chiều nay, tại trụ sở Chính phủ & Bộ...",
       image_url: "https://static.vnn.vn/a.jpg",
       published_at: "2025-11-30T06:21:00.000Z",
+      category: null,
     });
     expect(items[1].image_url).toBe("https://static.vnn.vn/b.jpg");
     expect(items[1].published_at).toBeNull();
