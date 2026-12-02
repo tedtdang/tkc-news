@@ -252,6 +252,11 @@ export async function myProfile(): Promise<{ email: string; is_admin: boolean } 
   return check(res);
 }
 
+export const adminShared = {
+  set: (p: { enabled?: boolean; model?: string; monthly_runs?: number | null }) => invoke("admin-users", { action: "shared_set", ...p }),
+  usage: () => invoke<{ counts: Record<string, number> }>("admin-users", { action: "shared_usage" }).then((r) => r.counts),
+};
+
 export const adminUsers = {
   list: () => invoke<{ users: AppUser[] }>("admin-users", { action: "list" }).then((r) => r.users),
   create: (email: string) => invoke<{ email: string; password: string }>("admin-users", { action: "create", email }),
@@ -321,9 +326,24 @@ export interface AiResult {
 
 const DEFAULT_SETTINGS: AiSettings = { provider: "anthropic", model: "claude-opus-5-5", monthly_limit_usd: null, monthly_limit_runs: null };
 
+export interface SharedAi {
+  provider: Provider;
+  model: string | null;
+  monthly_runs: number | null;
+  enabled: boolean;
+  is_owner: boolean;
+}
+
+export async function getSharedAi(): Promise<SharedAi | null> {
+  return check(await supabase.from("shared_ai").select("*").maybeSingle()) as SharedAi | null;
+}
+
 export async function getAiSettings(): Promise<AiSettings> {
   const row = check(await supabase.from("ai_settings").select("provider,model,monthly_limit_usd,monthly_limit_runs").maybeSingle());
-  return (row as AiSettings | null) ?? DEFAULT_SETTINGS;
+  if (row) return row as AiSettings;
+  // Chưa tự chọn: mặc định theo key dùng chung nếu quản trị viên đang bật.
+  const shared = await getSharedAi().catch(() => null);
+  return shared?.enabled ? { ...DEFAULT_SETTINGS, provider: shared.provider, model: shared.model ?? "deepseek-chat" } : DEFAULT_SETTINGS;
 }
 
 export async function saveAiSettings(p: AiSettings) {

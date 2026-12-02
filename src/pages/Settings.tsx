@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Me } from "../App";
 import { supabase } from "../lib/supabase";
-import { adminUsers, type AppUser } from "../lib/api";
+import { adminShared, adminUsers, aiKey, getSharedAi, listAiKeys, type AppUser, type ModelOption, type SharedAi } from "../lib/api";
 import { formatTime } from "../lib/format";
 
 export default function Settings({ me }: { me: Me | null }) {
@@ -21,6 +21,7 @@ export default function Settings({ me }: { me: Me | null }) {
           API key và các kỹ năng AI nằm ở tab <a href="#/ai/key">Xử lý AI → API key</a>.
         </p>
       </section>
+      {me?.is_admin && <SharedKeyAdmin />}
       {me?.is_admin && <UserAdmin />}
     </main>
   );
@@ -193,6 +194,115 @@ function UserAdmin() {
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+function SharedKeyAdmin() {
+  const [shared, setShared] = useState<SharedAi | null>(null);
+  const [hasDeepseek, setHasDeepseek] = useState<boolean | null>(null);
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [model, setModel] = useState("");
+  const [runs, setRuns] = useState("");
+  const [usage, setUsage] = useState<{ email: string; n: number }[]>([]);
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(async () => {
+    const [sh, keys] = await Promise.all([getSharedAi(), listAiKeys()]);
+    setShared(sh);
+    setModel(sh?.model ?? "");
+    setRuns(sh?.monthly_runs == null ? "" : String(sh.monthly_runs));
+    const has = keys.some((k) => k.provider === "deepseek");
+    setHasDeepseek(has);
+    if (has) aiKey.models("deepseek").then(setModels).catch(() => {});
+    const [counts, users] = await Promise.all([adminShared.usage(), adminUsers.list()]);
+    setUsage(users.filter((u) => !u.is_admin).map((u) => ({ email: u.email, n: counts[u.id] ?? 0 })));
+  }, []);
+  useEffect(() => {
+    reload().catch((e) => setMsg({ kind: "err", text: (e as Error).message }));
+  }, [reload]);
+
+  async function save(enabled?: boolean) {
+    const r = runs.trim() === "" ? null : Number(runs);
+    if (r !== null && (!Number.isInteger(r) || r < 0)) return setMsg({ kind: "err", text: "Giới hạn phải là số nguyên không âm." });
+    setBusy(true);
+    try {
+      await adminShared.set({ ...(enabled === undefined ? {} : { enabled }), model: model || undefined, monthly_runs: r });
+      setMsg({ kind: "ok", text: enabled === false ? "Đã tắt key chung." : "Đã lưu." });
+      await reload();
+    } catch (e) {
+      setMsg({ kind: "err", text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div className="row between">
+        <h2>Key AI dùng chung (quản trị viên)</h2>
+        {shared?.enabled ? <span className="tag green">● Đang bật</span> : <span className="tag">Đang tắt</span>}
+      </div>
+      <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
+        Cho các tài khoản khác dùng <b>key DeepSeek của bạn</b> để chạy kỹ năng AI. Tài khoản nào tự cài key riêng thì dùng key của họ.
+        Key không lộ ra với ai; tiền DeepSeek tính vào tài khoản của bạn.
+      </p>
+      {hasDeepseek === false && (
+        <div className="notice info">
+          Bạn chưa cài API key DeepSeek. Vào <a href="#/ai/key">Xử lý AI → API key</a> để cài trước.
+        </div>
+      )}
+      {hasDeepseek && (
+        <>
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <label className="field" style={{ flex: "1 1 220px" }}>
+              Mô hình mặc định cho các tài khoản
+              <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
+                {!models.some((m) => m.id === model) && model && <option value={model}>{model}</option>}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field" style={{ flex: "1 1 220px" }}>
+              Tối đa số lần chạy / tháng / tài khoản
+              <input className="input" inputMode="numeric" placeholder="không giới hạn" value={runs} onChange={(e) => setRuns(e.target.value)} />
+            </label>
+          </div>
+          <div className="row">
+            {shared?.enabled ? (
+              <>
+                <button className="btn primary" disabled={busy} onClick={() => save()}>
+                  Lưu
+                </button>
+                <button className="btn danger" disabled={busy} onClick={() => save(false)}>
+                  Tắt key chung
+                </button>
+              </>
+            ) : (
+              <button className="btn primary" disabled={busy} onClick={() => save(true)}>
+                Bật key chung
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
+      {usage.length > 0 && (
+        <div className="small muted">
+          Tháng này đã dùng key chung:{" "}
+          {usage.map((u, i) => (
+            <span key={u.email}>
+              {i > 0 && " · "}
+              {u.email}: <b style={{ color: "var(--text-2)" }}>{u.n}</b>
+              {shared?.monthly_runs != null && `/${shared.monthly_runs}`}
+            </span>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

@@ -64,6 +64,32 @@ Deno.serve(async (req) => {
       if (error) return json({ error: error.message }, 400);
       return json({ ok: true });
     }
+    case "shared_set": {
+      // Bật/tắt cho các tài khoản khác dùng key DeepSeek của quản trị viên.
+      const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (typeof body.enabled === "boolean") {
+        if (body.enabled) {
+          const { data: k } = await admin.from("ai_keys").select("provider").eq("user_id", me.id).eq("provider", "deepseek").maybeSingle();
+          if (!k) return json({ error: "Bạn chưa cài API key DeepSeek. Vào Xử lý AI → API key để cài trước." }, 400);
+        }
+        patch.shared_owner = body.enabled ? me.id : null;
+        patch.shared_provider = "deepseek";
+      }
+      if (typeof body.model === "string" && body.model.trim()) patch.shared_model = body.model.trim().slice(0, 200);
+      if (body.monthly_runs === null || (Number.isInteger(body.monthly_runs) && body.monthly_runs >= 0)) patch.shared_monthly_runs = body.monthly_runs;
+      const { error } = await admin.from("app_settings").upsert({ id: 1, ...patch });
+      if (error) return json({ error: error.message }, 400);
+      return json({ ok: true });
+    }
+    case "shared_usage": {
+      // Số lần mỗi tài khoản đã chạy bằng key chung trong tháng này.
+      const since = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
+      const { data, error } = await admin.from("ai_results").select("user_id").eq("key_source", "shared").eq("status", "done").gte("created_at", since);
+      if (error) return json({ error: error.message }, 400);
+      const counts: Record<string, number> = {};
+      for (const r of data ?? []) counts[r.user_id] = (counts[r.user_id] ?? 0) + 1;
+      return json({ counts });
+    }
     default:
       return json({ error: "Thao tác không hợp lệ" }, 400);
   }

@@ -18,10 +18,25 @@ Deno.serve(async (req) => {
   if (!user) return json({ error: "Chưa đăng nhập" }, 401);
   const body = await req.json().catch(() => ({}));
 
-  // deno-lint-ignore no-explicit-any
-  const getKey = async (provider: Provider): Promise<string | null> => {
+  const ownKey = async (provider: Provider): Promise<string | null> => {
     const { data } = await admin.rpc("ai_get_key", { p_user: user.id, p_provider: provider });
     return (data as string | null) ?? null;
+  };
+
+  // Key dùng chung của quản trị viên (nếu đang bật).
+  const { data: shared } = await admin.from("app_settings")
+    .select("shared_provider,shared_owner,shared_model,shared_monthly_runs").eq("id", 1).maybeSingle();
+  const sharedOn = !!shared?.shared_owner;
+
+  /** Key của chính người dùng; nếu không có và hãng này đang có key chung thì dùng key chung. */
+  const getKey = async (provider: Provider): Promise<{ key: string; source: "own" | "shared" } | null> => {
+    const own = await ownKey(provider);
+    if (own) return { key: own, source: "own" };
+    if (sharedOn && shared!.shared_provider === provider) {
+      const { data } = await admin.rpc("ai_get_key", { p_user: shared!.shared_owner, p_provider: provider });
+      if (data) return { key: data as string, source: "shared" };
+    }
+    return null;
   };
 
   try {
@@ -46,18 +61,32 @@ Deno.serve(async (req) => {
 
       case "models": {
         if (!isProvider(body.provider)) return json({ error: "Hãng AI không hợp lệ." }, 400);
-        const key = await getKey(body.provider);
-        if (!key) return json({ error: "Chưa cài API key cho hãng này." }, 400);
-        return json({ models: await listModels(body.provider, key) });
+        const k = await getKey(body.provider);
+        if (!k) return json({ error: "Chưa cài API key cho hãng này." }, 400);
+        return json({ models: await listModels(body.provider, k.key), shared: k.source === "shared" });
       }
 
       case "run": {
         const { data: s } = await admin.from("ai_settings")
           .select("provider,model,monthly_limit_usd,monthly_limit_runs").eq("user_id", user.id).maybeSingle();
-        const settings = s ?? { provider: "anthropic", model: "claude-opus-5-5", monthly_limit_usd: null, monthly_limit_runs: null };
+        // Chưa tự chọn hãng/mô hình: mặc định theo key chung (nếu đang bật).
+        const settings = s ?? (sharedOn
+          ? { provider: shared!.shared_provider, model: shared!.shared_model ?? "deepseek-chat", monthly_limit_usd: null, monthly_limit_runs: null }
+          : { provider: "anthropic", model: "claude-opus-5-5", monthly_limit_usd: null, monthly_limit_runs: null });
         const provider = settings.provider as Provider;
-        const apiKey = await getKey(provider);
-        if (!apiKey) return json({ error: "Bạn chưa cài API key cho hãng AI đang chọn. Vào thẻ “API key” để cài." }, 400);
+        const k = await getKey(provider);
+        if (!k) return json({ error: "Bạn chưa cài API key cho hãng AI đang chọn. Vào thẻ “API key” để cài." }, 400);
+        const apiKey = k.key;
+
+        // Dùng key chung: giới hạn số lần chạy mỗi tháng do quản trị viên đặt.
+        if (k.source === "shared" && shared!.shared_monthly_runs != null) {
+          const since = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
+          const { count } = await admin.from("ai_results").select("id", { count: "exact", head: true })
+            .eq("user_id", user.id).eq("status", "done").eq("key_source", "shared").gte("created_at", since);
+          if ((count ?? 0) >= shared!.shared_monthly_runs) {
+            return json({ error: `Đã dùng hết ${shared!.shared_monthly_runs} lần chạy bằng key chung trong tháng này. Nhờ quản trị viên tăng giới hạn, hoặc tự cài API key riêng ở thẻ “API key”.` }, 400);
+          }
+        }
 
         // Giới hạn trong tháng do người dùng tự đặt.
         if (settings.monthly_limit_usd != null || settings.monthly_limit_runs != null) {
@@ -108,7 +137,7 @@ Deno.serve(async (req) => {
             }
           }
           if (!transcript) {
-            const gKey = await getKey("google");
+            const gKey = (await getKey("google"))?.key ?? null;
             if (gKey) {
               try {
                 const gModel = provider === "google" ? settings.model : pickGeminiForVideo(await listModels("google", gKey));
@@ -149,6 +178,7 @@ Deno.serve(async (req) => {
           skill_id: skill.id,
           skill_name: skill.name,
           provider,
+          key_source: k.source,
         };
         try {
           const r = await runOn(provider, apiKey, settings.model, skill.instructions, {

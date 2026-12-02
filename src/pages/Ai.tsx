@@ -15,6 +15,8 @@ import {
   resultSkillsByArticle,
   runSkillOn,
   listAiKeys,
+  getSharedAi,
+  type SharedAi,
   providerName,
   saveAiSettings,
   saveSkill,
@@ -46,10 +48,12 @@ export default function Ai({ tab }: { tab: AiTab }) {
   const [settings, setSettings] = useState<AiSettings | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [keys, setKeys] = useState<AiKey[]>([]);
+  const [shared, setShared] = useState<SharedAi | null>(null);
 
   const reloadSettings = useCallback(() => {
     getAiSettings().then(setSettings).catch(() => {});
     listAiKeys().then(setKeys).catch(() => {});
+    getSharedAi().then(setShared).catch(() => {});
   }, []);
   const reloadSkills = useCallback(() => listSkills().then(setSkills).catch(() => {}), []);
   useEffect(() => {
@@ -80,17 +84,17 @@ export default function Ai({ tab }: { tab: AiTab }) {
         {sub("skills", "Kỹ năng")}
         {sub("key", "API key")}
       </nav>
-      {tab === "saved" && <SavedTab skills={skills} settings={settings} keys={keys} />}
+      {tab === "saved" && <SavedTab skills={skills} settings={settings} keys={keys} shared={shared} />}
       {tab === "paste" && <PasteTab onSaved={notifyResultsChanged} />}
       {tab === "results" && <ResultsTab skills={skills} />}
       {tab === "skills" && <SkillsTab skills={skills} reload={reloadSkills} />}
-      {tab === "key" && <KeyTab settings={settings} keys={keys} reload={reloadSettings} />}
+      {tab === "key" && <KeyTab settings={settings} keys={keys} shared={shared} reload={reloadSettings} />}
     </main>
   );
 }
 
 // ======================================================================= Tin đã lưu
-function SavedTab({ skills, settings, keys }: { skills: Skill[]; settings: AiSettings | null; keys: AiKey[] }) {
+function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; settings: AiSettings | null; keys: AiKey[]; shared: SharedAi | null }) {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [done, setDone] = useState<Map<number, string[]>>(new Map());
   const [loading, setLoading] = useState(true);
@@ -124,7 +128,7 @@ function SavedTab({ skills, settings, keys }: { skills: Skill[]; settings: AiSet
 
   const chosen = items.filter((i) => picked.has(keyOf(i)));
   const allPicked = items.length > 0 && chosen.length === items.length;
-  const hasKey = !!settings && keys.some((k) => k.provider === settings.provider);
+  const hasKey = !!settings && (keys.some((k) => k.provider === settings.provider) || (!!shared?.enabled && shared.provider === settings.provider));
   const running = progress !== null && progress.done < progress.total;
 
   function toggle(it: FeedItem) {
@@ -686,7 +690,7 @@ function SkillsTab({ skills, reload }: { skills: Skill[]; reload: () => void }) 
 }
 
 // ======================================================================= API key
-function KeyTab({ settings, keys, reload }: { settings: AiSettings | null; keys: AiKey[]; reload: () => void }) {
+function KeyTab({ settings, keys, shared, reload }: { settings: AiSettings | null; keys: AiKey[]; shared: SharedAi | null; reload: () => void }) {
   const [usage, setUsage] = useState<MonthUsage | null>(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
@@ -697,7 +701,13 @@ function KeyTab({ settings, keys, reload }: { settings: AiSettings | null; keys:
   return (
     <div className="two-col">
       <div style={{ display: "flex", flexDirection: "column", gap: 16, flex: "999 1 560px", minWidth: 0 }}>
-        {settings && <ModelPicker settings={settings} keys={keys} reload={reload} onMsg={setMsg} />}
+        {shared?.enabled && !shared.is_owner && !keys.some((k) => k.provider === shared.provider) && (
+          <div className="notice info">
+            Bạn đang dùng <b>key {providerName(shared.provider)} chung</b> của nhóm (quản trị viên cài)
+            {shared.monthly_runs != null && <>, tối đa {shared.monthly_runs} lần chạy mỗi tháng</>}. Muốn dùng hãng khác hoặc không bị giới hạn, hãy tự cài key riêng bên dưới.
+          </div>
+        )}
+        {settings && <ModelPicker settings={settings} keys={keys} shared={shared} reload={reload} onMsg={setMsg} />}
         {msg && <div className={`notice ${msg.kind}`} role="status">{msg.text}</div>}
 
         <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -811,11 +821,13 @@ function formatPrice(m: ModelOption): string {
 function ModelPicker({
   settings,
   keys,
+  shared,
   reload,
   onMsg,
 }: {
   settings: AiSettings;
   keys: AiKey[];
+  shared: SharedAi | null;
   reload: () => void;
   onMsg: (m: { kind: "ok" | "err"; text: string } | null) => void;
 }) {
@@ -825,7 +837,8 @@ function ModelPicker({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const hasKey = keys.some((k) => k.provider === provider);
+  const sharedFor = (p: Provider) => !!shared?.enabled && shared.provider === p;
+  const hasKey = keys.some((k) => k.provider === provider) || sharedFor(provider);
 
   useEffect(() => {
     setProvider(settings.provider);
@@ -881,7 +894,7 @@ function ModelPicker({
             }}
           >
             {p.name}
-            {!keys.some((k) => k.provider === p.id) && " (chưa có key)"}
+            {!keys.some((k) => k.provider === p.id) && (sharedFor(p.id) ? " (key chung)" : " (chưa có key)")}
           </button>
         ))}
       </div>
