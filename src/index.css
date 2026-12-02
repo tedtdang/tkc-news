@@ -259,3 +259,12 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 .video-thumb .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 40px; border-radius: 12px; background: rgba(220, 30, 30, 0.92); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; }
 .tag.video { background: #2a1517; color: #ffb4a8; border-color: #5a2a2e; }
 .paste-item { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.group-row { display: flex; align-items: center; gap: 4px; border-radius: 10px; border: 1px solid transparent; }
+.group-row > a { flex: 1; min-width: 0; }
+.group-row.dragging { opacity: 0.45; }
+.group-row.drop { border-color: #5aa8ff; background: #13243a; }
+.order-btns { display: flex; flex-direction: column; gap: 2px; padding-right: 4px; }
+.mini { width: 26px; height: 20px; border-radius: 6px; border: 1px solid var(--line-3); background: #222226; color: var(--text-2); font-size: 11px; line-height: 1; cursor: pointer; padding: 0; }
+.mini:disabled { opacity: 0.3; cursor: default; }
+.list-row[draggable="true"] { cursor: grab; }
+.list-row.dragging { opacity: 0.45; border-style: dashed; }

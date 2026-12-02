@@ -433,6 +433,7 @@ export interface NewsGroup {
   created_at: string;
   item_count: number;
   last_activity: string;
+  sort: number | null;
 }
 
 export interface GroupItem {
@@ -443,6 +444,7 @@ export interface GroupItem {
   url: string;
   published_at: string | null;
   added_at: string;
+  sort: number | null;
 }
 
 /** Thông tin tối thiểu của một tin để đưa vào nhóm. */
@@ -455,7 +457,9 @@ export interface GroupableNews {
 }
 
 export async function listGroups(): Promise<NewsGroup[]> {
-  return check(await supabase.from("my_groups").select("*").order("last_activity", { ascending: false })) as NewsGroup[];
+  return check(
+    await supabase.from("my_groups").select("*").order("sort", { ascending: true, nullsFirst: true }).order("last_activity", { ascending: false }),
+  ) as NewsGroup[];
 }
 
 export async function createGroup(name: string): Promise<NewsGroup> {
@@ -464,7 +468,7 @@ export async function createGroup(name: string): Promise<NewsGroup> {
     if (res.error.code === "23505") throw new Error(`Đã có nhóm tên “${name.trim()}”.`);
     throw new Error(res.error.message);
   }
-  return { ...(res.data as NewsGroup), item_count: 0, last_activity: res.data.created_at };
+  return { ...(res.data as NewsGroup), item_count: 0, last_activity: res.data.created_at, sort: res.data.sort ?? null };
 }
 
 export async function renameGroup(id: string, name: string) {
@@ -506,7 +510,7 @@ export async function addToGroupByName(name: string, items: GroupableNews[]): Pr
 
 export async function listGroupItems(groupId: string): Promise<GroupItem[]> {
   return check(
-    await supabase.from("news_group_items").select("*").eq("group_id", groupId).order("published_at", { ascending: false, nullsFirst: false }).order("added_at", { ascending: false }),
+    await supabase.from("news_group_items").select("*").eq("group_id", groupId).order("sort", { ascending: true }).order("added_at", { ascending: true }),
   ) as GroupItem[];
 }
 
@@ -571,4 +575,25 @@ export async function importManualNews(
     }),
   ) as { imported: number };
   return r.imported;
+}
+
+/** Lưu thứ tự các nhóm (id từ trên xuống). */
+export async function reorderGroups(ids: string[]) {
+  check(await supabase.rpc("reorder_groups", { p_ids: ids }));
+}
+
+/** Lưu thứ tự tin trong nhóm (mã bài từ trên xuống). */
+export async function reorderGroupItems(groupId: string, articleIds: number[]) {
+  check(await supabase.rpc("reorder_group_items", { p_group: groupId, p_article_ids: articleIds }));
+}
+
+/** Chuyển tin sang nhóm khác theo tên: có thì dùng, chưa có thì tạo. */
+export async function moveToGroupByName(fromId: string, name: string, articleIds: number[]): Promise<{ group: string; moved: number }> {
+  const clean = name.trim();
+  if (!clean) throw new Error("Hãy nhập tên nhóm.");
+  const existing = (await listGroups()).find((g) => g.name.trim().toLowerCase() === clean.toLowerCase());
+  if (existing?.id === fromId) throw new Error("Tin đang ở nhóm này rồi.");
+  const group = existing ?? (await createGroup(clean));
+  const moved = check(await supabase.rpc("move_group_items", { p_from: fromId, p_to: group.id, p_article_ids: articleIds })) as number;
+  return { group: group.name, moved };
 }

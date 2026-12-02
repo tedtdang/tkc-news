@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type DragEvent, type FormEvent } from "react";
+
+const DRAG_TYPE = "application/x-tkc-group-items";
 import {
   createGroup,
   deleteGroup,
   listGroupItems,
   listGroups,
+  moveToGroupByName,
+  reorderGroupItems,
+  reorderGroups,
   providerName,
   removeFromGroup,
   renameGroup,
@@ -22,7 +27,10 @@ export default function Groups({ groupId }: { groupId: string | null }) {
   const [newName, setNewName] = useState("");
   const [q, setQ] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [dragGroup, setDragGroup] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -54,6 +62,54 @@ export default function Groups({ groupId }: { groupId: string | null }) {
 
   const shown = groups.filter((g) => !q || g.name.toLowerCase().includes(q.toLowerCase()));
 
+  async function applyGroupOrder(next: NewsGroup[]) {
+    const prev = groups;
+    setGroups(next);
+    try {
+      await reorderGroups(next.map((g) => g.id));
+    } catch (e) {
+      setGroups(prev);
+      setError((e as Error).message);
+    }
+  }
+
+  function moveGroup(index: number, delta: number) {
+    const to = index + delta;
+    if (to < 0 || to >= groups.length) return;
+    const next = [...groups];
+    const [g] = next.splice(index, 1);
+    next.splice(to, 0, g);
+    applyGroupOrder(next);
+  }
+
+  // Thả lên một nhóm: hoặc là đổi thứ tự nhóm, hoặc là chuyển tin (kéo từ danh sách tin) sang nhóm đó.
+  async function dropOnGroup(e: DragEvent, target: NewsGroup) {
+    e.preventDefault();
+    setDropTarget(null);
+    const payload = e.dataTransfer.getData(DRAG_TYPE);
+    if (payload) {
+      const { from, ids } = JSON.parse(payload) as { from: string; ids: number[] };
+      if (from === target.id) return;
+      try {
+        const r = await moveToGroupByName(from, target.name, ids);
+        setInfo(`Đã chuyển ${ids.length} tin sang nhóm “${r.group}”.`);
+        await reload();
+        window.dispatchEvent(new Event("tkc:group-items-changed"));
+      } catch (err) {
+        setError((err as Error).message);
+      }
+      return;
+    }
+    if (!dragGroup || dragGroup === target.id) return;
+    const from = groups.findIndex((g) => g.id === dragGroup);
+    const to = groups.findIndex((g) => g.id === target.id);
+    const next = [...groups];
+    const [g] = next.splice(from, 1);
+    next.splice(to, 0, g);
+    setDragGroup(null);
+    applyGroupOrder(next);
+  }
+
   return (
     <main className="page">
       <div>
@@ -62,6 +118,14 @@ export default function Groups({ groupId }: { groupId: string | null }) {
           Gom các tin cùng một chuyện dưới một tên nhóm do bạn đặt. Thêm tin vào nhóm ở trang Tin tức hoặc Xử lý AI (chọn tin → “Thêm vào nhóm”).
         </div>
       </div>
+      {info && (
+        <div className="notice ok" role="status">
+          <span style={{ flex: 1 }}>{info}</span>
+          <button className="btn sm" onClick={() => setInfo(null)}>
+            Đóng
+          </button>
+        </div>
+      )}
       {error && (
         <div className="notice err" role="alert">
           <span style={{ flex: 1 }}>{error}</span>
@@ -96,20 +160,53 @@ export default function Groups({ groupId }: { groupId: string | null }) {
           )}
           <nav className="group-list" aria-label="Danh sách nhóm">
             {loaded && groups.length === 0 && <div className="muted small">Chưa có nhóm nào. Gõ tên ở trên để tạo nhóm đầu tiên.</div>}
-            {shown.map((g) => (
-              <a key={g.id} href={`#/groups/${g.id}`} aria-current={g.id === selected?.id ? "page" : undefined}>
-                <span className="gname">{g.name}</span>
-                <span className="small muted">
-                  {formatNumber(Number(g.item_count))} tin · {formatTime(g.last_activity)}
-                </span>
-              </a>
-            ))}
+            {shown.map((g) => {
+              const i = groups.findIndex((x) => x.id === g.id);
+              const canReorder = !q;
+              return (
+                <div
+                  key={g.id}
+                  className={`group-row${dragGroup === g.id ? " dragging" : ""}${dropTarget === g.id ? " drop" : ""}`}
+                  draggable={canReorder}
+                  onDragStart={(e) => {
+                    setDragGroup(g.id);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", g.name);
+                  }}
+                  onDragEnd={() => setDragGroup(null)}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDropTarget(g.id);
+                  }}
+                  onDragLeave={() => setDropTarget((t) => (t === g.id ? null : t))}
+                  onDrop={(e) => dropOnGroup(e, g)}
+                >
+                  <a href={`#/groups/${g.id}`} aria-current={g.id === selected?.id ? "page" : undefined}>
+                    <span className="gname">{g.name}</span>
+                    <span className="small muted">
+                      {formatNumber(Number(g.item_count))} tin · {formatTime(g.last_activity)}
+                    </span>
+                  </a>
+                  {canReorder && (
+                    <span className="order-btns">
+                      <button className="mini" aria-label={`Đưa nhóm “${g.name}” lên trên`} title="Lên trên" disabled={i === 0} onClick={() => moveGroup(i, -1)}>
+                        ↑
+                      </button>
+                      <button className="mini" aria-label={`Đưa nhóm “${g.name}” xuống dưới`} title="Xuống dưới" disabled={i === groups.length - 1} onClick={() => moveGroup(i, 1)}>
+                        ↓
+                      </button>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            {groups.length > 1 && <div className="small muted" style={{ marginTop: 6 }}>Kéo thả hoặc bấm ↑ ↓ để đổi thứ tự nhóm. Kéo một tin thả vào tên nhóm để chuyển tin sang nhóm đó.</div>}
           </nav>
         </aside>
 
         <section style={{ flex: "999 1 560px", minWidth: 0, display: "flex", flexDirection: "column", gap: 14 }}>
           {selected ? (
-            <GroupDetail key={selected.id} group={selected} reloadGroups={reload} onError={setError} />
+            <GroupDetail key={selected.id} group={selected} groups={groups} reloadGroups={reload} onError={setError} onInfo={setInfo} />
           ) : (
             <div className="empty">
               <b>{groups.length ? "Chọn một nhóm ở bên trái" : "Chưa có nhóm nào"}</b>
@@ -124,13 +221,20 @@ export default function Groups({ groupId }: { groupId: string | null }) {
 
 function GroupDetail({
   group,
+  groups,
   reloadGroups,
   onError,
+  onInfo,
 }: {
   group: NewsGroup;
+  groups: NewsGroup[];
   reloadGroups: () => Promise<void>;
   onError: (m: string) => void;
+  onInfo: (m: string) => void;
 }) {
+  const [dragItem, setDragItem] = useState<number | null>(null);
+  const [moveName, setMoveName] = useState("");
+  const listId = useId();
   const [items, setItems] = useState<GroupItem[]>([]);
   const [results, setResults] = useState<Map<number, AiResult[]>>(new Map());
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -155,6 +259,62 @@ function GroupDetail({
   useEffect(() => {
     reload();
   }, [reload]);
+  useEffect(() => {
+    // Tin được kéo sang nhóm khác ở cột bên trái.
+    const h = () => {
+      setPicked(new Set());
+      reload();
+    };
+    window.addEventListener("tkc:group-items-changed", h);
+    return () => window.removeEventListener("tkc:group-items-changed", h);
+  }, [reload]);
+
+  async function applyItemOrder(next: GroupItem[]) {
+    const prev = items;
+    setItems(next);
+    try {
+      await reorderGroupItems(group.id, next.map((i) => i.article_id));
+    } catch (e) {
+      setItems(prev);
+      onError((e as Error).message);
+    }
+  }
+
+  function moveItem(index: number, delta: number) {
+    const to = index + delta;
+    if (to < 0 || to >= items.length) return;
+    const next = [...items];
+    const [it] = next.splice(index, 1);
+    next.splice(to, 0, it);
+    applyItemOrder(next);
+  }
+
+  function dropOnItem(targetId: number) {
+    if (dragItem === null || dragItem === targetId) return;
+    const from = items.findIndex((i) => i.article_id === dragItem);
+    const to = items.findIndex((i) => i.article_id === targetId);
+    const next = [...items];
+    const [it] = next.splice(from, 1);
+    next.splice(to, 0, it);
+    setDragItem(null);
+    applyItemOrder(next);
+  }
+
+  async function moveSelected(e: FormEvent) {
+    e.preventDefault();
+    const ids = items.filter((i) => picked.has(i.article_id)).map((i) => i.article_id);
+    if (!ids.length) return;
+    try {
+      const r = await moveToGroupByName(group.id, moveName, ids);
+      onInfo(`Đã chuyển ${ids.length} tin sang nhóm “${r.group}”.`);
+      setMoveName("");
+      setPicked(new Set());
+      await reload();
+      await reloadGroups();
+    } catch (err) {
+      onError((err as Error).message);
+    }
+  }
 
   async function saveName(e: FormEvent) {
     e.preventDefault();
@@ -258,10 +418,36 @@ function GroupDetail({
           </label>
           <span className="muted">· đã chọn {picked.size}</span>
           <div className="spacer" />
+          {picked.size > 0 && (
+            <form className="row" onSubmit={moveSelected} style={{ gap: 6 }}>
+              <input
+                className="input"
+                list={listId}
+                aria-label="Chuyển sang nhóm"
+                placeholder="Chuyển sang nhóm…"
+                value={moveName}
+                onChange={(e) => setMoveName(e.target.value)}
+                style={{ width: 220, minHeight: 36 }}
+                maxLength={120}
+                required
+              />
+              <datalist id={listId}>
+                {groups.filter((g) => g.id !== group.id).map((g) => (
+                  <option key={g.id} value={g.name} />
+                ))}
+              </datalist>
+              <button className="btn sm primary" disabled={!moveName.trim()}>
+                Chuyển {picked.size} tin
+              </button>
+            </form>
+          )}
           <button className="btn sm danger" disabled={!picked.size} onClick={() => remove([...picked])}>
             Bỏ {picked.size || ""} tin khỏi nhóm
           </button>
         </div>
+      )}
+      {items.length > 1 && (
+        <div className="small muted">Kéo thả hoặc bấm ↑ ↓ để đổi thứ tự tin. Kéo tin thả vào tên nhóm khác ở cột trái để chuyển nhóm.</div>
       )}
 
       {!loading && items.length === 0 && (
@@ -272,10 +458,27 @@ function GroupDetail({
       )}
 
       <div className="list" aria-busy={loading}>
-        {items.map((it) => {
+        {items.map((it, idx) => {
           const rs = results.get(it.article_id) ?? [];
           return (
-            <article key={it.article_id} className="list-row">
+            <article
+              key={it.article_id}
+              className={`list-row${dragItem === it.article_id ? " dragging" : ""}`}
+              draggable
+              onDragStart={(e) => {
+                setDragItem(it.article_id);
+                const ids = picked.has(it.article_id) ? [...picked] : [it.article_id];
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ from: group.id, ids }));
+                e.dataTransfer.setData("text/plain", it.title);
+              }}
+              onDragEnd={() => setDragItem(null)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                dropOnItem(it.article_id);
+              }}
+            >
               <input
                 type="checkbox"
                 checked={picked.has(it.article_id)}
@@ -310,6 +513,12 @@ function GroupDetail({
                 ))}
               </div>
               <div className="result-actions">
+                <button className="btn icon" aria-label={`Đưa tin “${it.title}” lên trên`} title="Lên trên" disabled={idx === 0} onClick={() => moveItem(idx, -1)}>
+                  ↑
+                </button>
+                <button className="btn icon" aria-label={`Đưa tin “${it.title}” xuống dưới`} title="Xuống dưới" disabled={idx === items.length - 1} onClick={() => moveItem(idx, 1)}>
+                  ↓
+                </button>
                 <ExtLink hideIfManual className="btn icon" href={it.url} aria-label="Mở bài gốc" title="Mở bài gốc">
                   <IconExternal />
                 </ExtLink>
