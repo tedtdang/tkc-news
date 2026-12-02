@@ -32,9 +32,11 @@ import {
 } from "../lib/api";
 import { formatNumber, formatTime } from "../lib/format";
 import { IconCheck, IconExternal } from "../components/Icons";
+import ExtLink from "../components/ExtLink";
 import AddToGroup from "../components/AddToGroup";
+import PasteTab from "./PasteTab";
 
-export type AiTab = "saved" | "results" | "skills" | "key";
+export type AiTab = "saved" | "results" | "skills" | "key" | "paste";
 
 export function notifyResultsChanged() {
   window.dispatchEvent(new Event("tkc:results-changed"));
@@ -73,11 +75,13 @@ export default function Ai({ tab }: { tab: AiTab }) {
       </div>
       <nav className="subnav" aria-label="Mục trong Xử lý AI">
         {sub("saved", "Tin đã lưu")}
+        {sub("paste", "Dán tin")}
         {sub("results", "Kết quả")}
         {sub("skills", "Kỹ năng")}
         {sub("key", "API key")}
       </nav>
       {tab === "saved" && <SavedTab skills={skills} settings={settings} keys={keys} />}
+      {tab === "paste" && <PasteTab onSaved={notifyResultsChanged} />}
       {tab === "results" && <ResultsTab skills={skills} />}
       {tab === "skills" && <SkillsTab skills={skills} reload={reloadSkills} />}
       {tab === "key" && <KeyTab settings={settings} keys={keys} reload={reloadSettings} />}
@@ -277,9 +281,9 @@ function SavedTab({ skills, settings, keys }: { skills: Skill[]; settings: AiSet
                     </span>
                   ))}
                 </div>
-                <a className="list-title" href={it.url} target="_blank" rel="noopener noreferrer">
+                <ExtLink className="list-title" href={it.url}>
                   {it.title}
-                </a>
+                </ExtLink>
                 {it.summary && <p className="card-sum" style={{ WebkitLineClamp: 2 }}>{it.summary}</p>}
               </div>
               <button className="btn sm" onClick={() => unsave(it)}>
@@ -461,9 +465,9 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
                     </span>
                   )}
                 </div>
-                <a className="list-title" href={r.url} target="_blank" rel="noopener noreferrer">
+                <ExtLink className="list-title" href={r.url}>
                   {r.title}
-                </a>
+                </ExtLink>
                 {r.status === "done" ? <div className="output">{r.output}</div> : <div className="err-text">{r.error}</div>}
               </div>
               <div className="result-actions">
@@ -475,9 +479,9 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
                 >
                   <IconCheck />
                 </button>
-                <a className="btn icon" href={r.url} target="_blank" rel="noopener noreferrer" aria-label="Mở bài gốc" title="Mở bài gốc">
+                <ExtLink hideIfManual className="btn icon" href={r.url} aria-label="Mở bài gốc" title="Mở bài gốc">
                   <IconExternal />
-                </a>
+                </ExtLink>
                 {r.output && (
                   <button
                     className="btn icon"

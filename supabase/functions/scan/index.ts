@@ -59,7 +59,8 @@ Deno.serve(async (req) => {
   const cronSecret = Deno.env.get("CRON_SECRET");
   const isCron = !!cronSecret && req.headers.get("x-cron-secret") === cronSecret;
 
-  let query = admin.from("sources").select("id,user_id,name,url,method,feed_url,section");
+  // Kênh "nhập tay" (manual://) chỉ chứa tin dán từ ngoài, không quét.
+  let query = admin.from("sources").select("id,user_id,name,url,method,feed_url,section").not("url", "like", "manual://%");
   if (isCron) {
     query = query.eq("enabled", true);
   } else {

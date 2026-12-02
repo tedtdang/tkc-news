@@ -550,3 +550,25 @@ export async function listSections(url: string): Promise<{ site: string; section
 export async function feedCategories(): Promise<{ category: string; total: number }[]> {
   return check(await supabase.rpc("feed_categories")) as { category: string; total: number }[];
 }
+
+// ---------------------------------------------------------------- Dán tin từ ngoài
+export function isManualUrl(url: string | null | undefined): boolean {
+  return !url || url.startsWith("manual://");
+}
+
+export async function importManualNews(
+  items: { title: string; body: string; url: string }[],
+  sourceName: string,
+  topic: string,
+  mode: "processed" | "saved",
+): Promise<number> {
+  const r = check(
+    await supabase.rpc("import_manual_news", {
+      p_items: items.map((i) => ({ title: i.title.trim(), body: i.body.trim(), url: i.url.trim() })),
+      p_source_name: sourceName.trim() || "Nhập tay",
+      p_topic: topic.trim() || null,
+      p_mode: mode,
+    }),
+  ) as { imported: number };
+  return r.imported;
+}

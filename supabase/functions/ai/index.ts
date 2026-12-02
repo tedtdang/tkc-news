@@ -78,7 +78,7 @@ Deno.serve(async (req) => {
         if (!skill) return json({ error: "Không tìm thấy kỹ năng." }, 404);
 
         const { data: item } = await admin.from("feed_items")
-          .select("article_id, sources(name), articles(title,url,summary,published_at,transcript,transcript_source)")
+          .select("article_id, sources(name), articles(title,url,summary,body,published_at,transcript,transcript_source)")
           .eq("user_id", user.id).eq("source_id", String(body.source_id ?? "")).eq("article_id", Number(body.article_id))
           .maybeSingle();
         // deno-lint-ignore no-explicit-any
@@ -91,7 +91,12 @@ Deno.serve(async (req) => {
         let text = "";
         let truncated = false;
         let note = "";
-        if (isYouTube(art.url)) {
+        if (art.body || String(art.url).startsWith("manual://")) {
+          // Tin dán từ ngoài: dùng toàn văn đã dán.
+          text = art.body ?? art.summary ?? "";
+          truncated = text.length > 60000;
+          if (truncated) text = text.slice(0, 60000);
+        } else if (isYouTube(art.url)) {
           // Video: tóm tắt dựa trên lời thoại. Lấy phụ đề YouTube; nếu bị chặn thì nhờ Gemini nghe video.
           let transcript: string | null = art.transcript ?? null;
           let tError = "";

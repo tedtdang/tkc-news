@@ -19,6 +19,7 @@ import {
 } from "../lib/api";
 import { formatNumber, formatTime } from "../lib/format";
 import { IconBookmark, IconExternal, IconRefresh, IconSearch } from "../components/Icons";
+import ExtLink from "../components/ExtLink";
 import AddToGroup from "../components/AddToGroup";
 
 const PAGE = 60;
@@ -401,9 +402,9 @@ export default function Feed() {
               </a>
             )}
             <h3 className="card-title">
-              <a href={it.url} target="_blank" rel="noopener noreferrer" onClick={() => !it.is_read && toggleRead(it, true)}>
+              <ExtLink href={it.url} onClick={() => !it.is_read && toggleRead(it, true)}>
                 {it.title}
-              </a>
+              </ExtLink>
             </h3>
             {it.summary && <p className="card-sum">{it.summary}</p>}
             <div className="card-foot">
@@ -419,15 +420,9 @@ export default function Feed() {
               >
                 <IconBookmark />
               </button>
-              <a
-                className="btn sm primary"
-                href={it.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => !it.is_read && toggleRead(it, true)}
-              >
+              <ExtLink hideIfManual className="btn sm primary" href={it.url} onClick={() => !it.is_read && toggleRead(it, true)}>
                 Bài gốc <IconExternal />
-              </a>
+              </ExtLink>
             </div>
           </article>
         ))}

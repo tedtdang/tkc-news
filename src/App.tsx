@@ -13,7 +13,7 @@ type Route = { page: "feed" | "sources" | "settings" | "ai" | "groups"; tab: AiT
 
 function readRoute(): Route {
   const [page, tab] = window.location.hash.replace(/^#\/?/, "").split("/");
-  const aiTab: AiTab = tab === "results" || tab === "skills" || tab === "key" ? tab : "saved";
+  const aiTab: AiTab = tab === "results" || tab === "skills" || tab === "key" || tab === "paste" ? tab : "saved";
   const groupId = page === "groups" && tab ? decodeURIComponent(tab) : null;
   if (page === "sources" || page === "settings" || page === "ai" || page === "groups") return { page, tab: aiTab, groupId };
   return { page: "feed", tab: aiTab, groupId };

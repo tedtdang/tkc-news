@@ -312,9 +312,13 @@ export default function Sources() {
                       <div style={{ fontWeight: 600 }}>
                         {s.name} {s.section ? <span className="tag topic">Chuyên mục</span> : null}
                       </div>
-                      <a className="url" href={s.url} target="_blank" rel="noopener noreferrer">
-                        {s.url}
-                      </a>
+                      {s.url.startsWith("manual://") ? (
+                        <div className="small muted">Tin dán từ ngoài vào</div>
+                      ) : (
+                        <a className="url" href={s.url} target="_blank" rel="noopener noreferrer">
+                          {s.url}
+                        </a>
+                      )}
                     </td>
                     <td>
                       <input
@@ -335,9 +339,11 @@ export default function Sources() {
                       {formatNumber(Number(st?.unread ?? 0))}
                     </td>
                     <td className="num">{formatNumber(Number(st?.total ?? 0))}</td>
-                    <td className="muted">{methodLabel(s.last_scan_at ? s.method : null)}</td>
+                    <td className="muted">{s.url.startsWith("manual://") ? "Dán tay" : methodLabel(s.last_scan_at ? s.method : null)}</td>
                     <td>
-                      {!s.enabled ? (
+                      {s.url.startsWith("manual://") ? (
+                        <span className="muted">Không quét</span>
+                      ) : !s.enabled ? (
                         <span>
                           <span className="dot off" />
                           Đang tắt
@@ -359,7 +365,7 @@ export default function Sources() {
                     </td>
                     <td>
                       <div className="actions">
-                        {!s.section && (
+                        {!s.section && !s.url.startsWith("manual://") && (
                           <button
                             className="btn sm"
                             onClick={() => {
@@ -371,12 +377,16 @@ export default function Sources() {
                             Chuyên mục…
                           </button>
                         )}
-                        <button className="btn sm" onClick={() => scanOne(s)} disabled={!!busy}>
-                          {busy === s.id ? "Đang quét…" : "Quét"}
-                        </button>
-                        <button className="btn sm" onClick={() => toggle(s)} disabled={!!busy}>
-                          {s.enabled ? "Tắt" : "Bật"}
-                        </button>
+                        {!s.url.startsWith("manual://") && (
+                          <>
+                            <button className="btn sm" onClick={() => scanOne(s)} disabled={!!busy}>
+                              {busy === s.id ? "Đang quét…" : "Quét"}
+                            </button>
+                            <button className="btn sm" onClick={() => toggle(s)} disabled={!!busy}>
+                              {s.enabled ? "Tắt" : "Bật"}
+                            </button>
+                          </>
+                        )}
                         <button className="btn sm danger" onClick={() => remove(s)} disabled={!!busy}>
                           Xóa
                         </button>

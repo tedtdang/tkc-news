@@ -15,6 +15,7 @@ import {
 } from "../lib/api";
 import { formatNumber, formatTime } from "../lib/format";
 import { IconExternal } from "../components/Icons";
+import ExtLink from "../components/ExtLink";
 
 export default function Groups({ groupId }: { groupId: string | null }) {
   const [groups, setGroups] = useState<NewsGroup[]>([]);
@@ -293,9 +294,9 @@ function GroupDetail({
                   <span style={{ color: "var(--link)", fontWeight: 600 }}>{it.source_name}</span>
                   <span className="muted">{formatTime(it.published_at ?? it.added_at)}</span>
                 </div>
-                <a className="list-title" href={it.url} target="_blank" rel="noopener noreferrer">
+                <ExtLink className="list-title" href={it.url}>
                   {it.title}
-                </a>
+                </ExtLink>
                 {rs.map((r) => (
                   <details key={r.id} className="ai-out">
                     <summary>
@@ -309,9 +310,9 @@ function GroupDetail({
                 ))}
               </div>
               <div className="result-actions">
-                <a className="btn icon" href={it.url} target="_blank" rel="noopener noreferrer" aria-label="Mở bài gốc" title="Mở bài gốc">
+                <ExtLink hideIfManual className="btn icon" href={it.url} aria-label="Mở bài gốc" title="Mở bài gốc">
                   <IconExternal />
-                </a>
+                </ExtLink>
                 <button className="btn icon danger" aria-label="Bỏ khỏi nhóm" title="Bỏ khỏi nhóm" onClick={() => remove([it.article_id])}>
                   ✕
                 </button>
