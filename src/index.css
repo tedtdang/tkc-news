@@ -268,3 +268,6 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 .mini:disabled { opacity: 0.3; cursor: default; }
 .list-row[draggable="true"] { cursor: grab; }
 .list-row.dragging { opacity: 0.45; border-style: dashed; }
+.grip-handle { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 36px; color: #8a8a93; font-weight: 800; letter-spacing: -2px; user-select: none; -webkit-user-select: none; border-radius: 8px; flex-shrink: 0; }
+.grip-handle:hover { background: #222226; color: var(--text); }
+.group-row .grip-handle { min-height: 44px; min-width: 24px; }

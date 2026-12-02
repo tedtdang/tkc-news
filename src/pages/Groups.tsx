@@ -19,6 +19,7 @@ import {
   type NewsGroup,
 } from "../lib/api";
 import { formatNumber, formatTime } from "../lib/format";
+import { useSortable } from "../lib/useSortable";
 import { IconExternal } from "../components/Icons";
 import ExtLink from "../components/ExtLink";
 
@@ -60,7 +61,8 @@ export default function Groups({ groupId }: { groupId: string | null }) {
     }
   }
 
-  const shown = groups.filter((g) => !q || g.name.toLowerCase().includes(q.toLowerCase()));
+  const sortGroups = useSortable(groups, (g) => g.id, (next) => applyGroupOrder(next));
+  const shown = (q ? groups : sortGroups.view).filter((g) => !q || g.name.toLowerCase().includes(q.toLowerCase()));
 
   async function applyGroupOrder(next: NewsGroup[]) {
     const prev = groups;
@@ -166,7 +168,8 @@ export default function Groups({ groupId }: { groupId: string | null }) {
               return (
                 <div
                   key={g.id}
-                  className={`group-row${dragGroup === g.id ? " dragging" : ""}${dropTarget === g.id ? " drop" : ""}`}
+                  {...sortGroups.rowProps(g)}
+                  className={`group-row${dragGroup === g.id || sortGroups.dragId === g.id ? " dragging" : ""}${dropTarget === g.id ? " drop" : ""}`}
                   draggable={canReorder}
                   onDragStart={(e) => {
                     setDragGroup(g.id);
@@ -181,6 +184,11 @@ export default function Groups({ groupId }: { groupId: string | null }) {
                   onDragLeave={() => setDropTarget((t) => (t === g.id ? null : t))}
                   onDrop={(e) => dropOnGroup(e, g)}
                 >
+                  {canReorder && (
+                    <span className="grip-handle" aria-hidden="true" title="Kéo để đổi thứ tự" {...sortGroups.handleProps(g)}>
+                      ⋮⋮
+                    </span>
+                  )}
                   <a href={`#/groups/${g.id}`} aria-current={g.id === selected?.id ? "page" : undefined}>
                     <span className="gname">{g.name}</span>
                     <span className="small muted">
@@ -200,7 +208,7 @@ export default function Groups({ groupId }: { groupId: string | null }) {
                 </div>
               );
             })}
-            {groups.length > 1 && <div className="small muted" style={{ marginTop: 6 }}>Kéo thả hoặc bấm ↑ ↓ để đổi thứ tự nhóm. Kéo một tin thả vào tên nhóm để chuyển tin sang nhóm đó.</div>}
+            {groups.length > 1 && <div className="small muted" style={{ marginTop: 6 }}>Kéo tay nắm ⋮⋮ (dùng được cả ngón tay) hoặc bấm ↑ ↓ để đổi thứ tự nhóm. Trên máy tính, kéo một tin thả vào tên nhóm để chuyển tin sang nhóm đó.</div>}
           </nav>
         </aside>
 
@@ -233,9 +241,10 @@ function GroupDetail({
   onInfo: (m: string) => void;
 }) {
   const [dragItem, setDragItem] = useState<number | null>(null);
+  const [items, setItems] = useState<GroupItem[]>([]);
+  const sortItems = useSortable(items, (i) => i.article_id, (next) => applyItemOrder(next));
   const [moveName, setMoveName] = useState("");
   const listId = useId();
-  const [items, setItems] = useState<GroupItem[]>([]);
   const [results, setResults] = useState<Map<number, AiResult[]>>(new Map());
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [editingName, setEditingName] = useState(false);
@@ -447,7 +456,7 @@ function GroupDetail({
         </div>
       )}
       {items.length > 1 && (
-        <div className="small muted">Kéo thả hoặc bấm ↑ ↓ để đổi thứ tự tin. Kéo tin thả vào tên nhóm khác ở cột trái để chuyển nhóm.</div>
+        <div className="small muted">Kéo tay nắm ⋮⋮ (dùng được cả ngón tay) hoặc bấm ↑ ↓ để đổi thứ tự tin. Trên máy tính, kéo tin thả vào tên nhóm khác ở cột trái để chuyển nhóm.</div>
       )}
 
       {!loading && items.length === 0 && (
@@ -458,12 +467,13 @@ function GroupDetail({
       )}
 
       <div className="list" aria-busy={loading}>
-        {items.map((it, idx) => {
+        {sortItems.view.map((it, idx) => {
           const rs = results.get(it.article_id) ?? [];
           return (
             <article
               key={it.article_id}
-              className={`list-row${dragItem === it.article_id ? " dragging" : ""}`}
+              {...sortItems.rowProps(it)}
+              className={`list-row${dragItem === it.article_id || sortItems.dragId === String(it.article_id) ? " dragging" : ""}`}
               draggable
               onDragStart={(e) => {
                 setDragItem(it.article_id);
@@ -479,6 +489,9 @@ function GroupDetail({
                 dropOnItem(it.article_id);
               }}
             >
+              <span className="grip-handle" aria-hidden="true" title="Kéo để đổi thứ tự" {...sortItems.handleProps(it)}>
+                ⋮⋮
+              </span>
               <input
                 type="checkbox"
                 checked={picked.has(it.article_id)}
