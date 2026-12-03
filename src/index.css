@@ -272,3 +272,10 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 .grip-handle:hover { background: #222226; color: var(--text); }
 .group-row .grip-handle { min-height: 44px; min-width: 24px; }
 .btn.sm.green { background: #1b2a1f; border-color: #2c5a3a; color: #8ff0b8; }
+
+/* Cột nhóm tin đi theo màn hình khi cuộn danh sách tin dài (màn hình rộng). */
+@media (min-width: 900px) {
+  .groups-layout { align-items: flex-start; }
+  .groups-side { position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow: hidden; }
+  .groups-side .group-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
+}
