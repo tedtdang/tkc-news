@@ -65,16 +65,17 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
     case "shared_set": {
-      // Bật/tắt cho các tài khoản khác dùng key DeepSeek của quản trị viên.
+      // Bật/tắt cho các tài khoản khác dùng key AI của quản trị viên (một hãng do quản trị viên chọn).
       const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      if (typeof body.enabled === "boolean") {
-        if (body.enabled) {
-          const { data: k } = await admin.from("ai_keys").select("provider").eq("user_id", me.id).eq("provider", "deepseek").maybeSingle();
-          if (!k) return json({ error: "Bạn chưa cài API key DeepSeek. Vào Xử lý AI → API key để cài trước." }, 400);
-        }
-        patch.shared_owner = body.enabled ? me.id : null;
-        patch.shared_provider = "deepseek";
+      const PROVIDERS = ["anthropic", "google", "deepseek", "openrouter"];
+      const { data: cur } = await admin.from("app_settings").select("shared_provider").eq("id", 1).maybeSingle();
+      const provider = PROVIDERS.includes(body.provider) ? body.provider : (cur?.shared_provider ?? "deepseek");
+      if (PROVIDERS.includes(body.provider)) patch.shared_provider = provider;
+      if (body.enabled === true || (body.enabled === undefined && PROVIDERS.includes(body.provider))) {
+        const { data: k } = await admin.from("ai_keys").select("provider").eq("user_id", me.id).eq("provider", provider).maybeSingle();
+        if (!k) return json({ error: "Bạn chưa cài API key cho hãng này. Vào Xử lý AI → API key để cài trước." }, 400);
       }
+      if (typeof body.enabled === "boolean") patch.shared_owner = body.enabled ? me.id : null;
       if (typeof body.model === "string" && body.model.trim()) patch.shared_model = body.model.trim().slice(0, 200);
       if (body.monthly_runs === null || (Number.isInteger(body.monthly_runs) && body.monthly_runs >= 0)) patch.shared_monthly_runs = body.monthly_runs;
       const { error } = await admin.from("app_settings").upsert({ id: 1, ...patch });

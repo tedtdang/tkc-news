@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Me } from "../App";
 import { supabase } from "../lib/supabase";
-import { adminShared, adminUsers, aiKey, getSharedAi, listAiKeys, type AppUser, type ModelOption, type SharedAi } from "../lib/api";
+import { PROVIDERS, adminShared, adminUsers, aiKey, getSharedAi, listAiKeys, providerName, type AppUser, type ModelOption, type Provider, type SharedAi } from "../lib/api";
 import { formatTime } from "../lib/format";
 
 export default function Settings({ me }: { me: Me | null }) {
@@ -200,8 +200,10 @@ function UserAdmin() {
 
 function SharedKeyAdmin() {
   const [shared, setShared] = useState<SharedAi | null>(null);
-  const [hasDeepseek, setHasDeepseek] = useState<boolean | null>(null);
+  const [myProviders, setMyProviders] = useState<Provider[]>([]);
+  const [provider, setProvider] = useState<Provider>("google");
   const [models, setModels] = useState<ModelOption[]>([]);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const [model, setModel] = useState("");
   const [runs, setRuns] = useState("");
   const [usage, setUsage] = useState<{ email: string; n: number }[]>([]);
@@ -211,11 +213,10 @@ function SharedKeyAdmin() {
   const reload = useCallback(async () => {
     const [sh, keys] = await Promise.all([getSharedAi(), listAiKeys()]);
     setShared(sh);
+    setProvider(sh?.provider ?? "google");
     setModel(sh?.model ?? "");
     setRuns(sh?.monthly_runs == null ? "" : String(sh.monthly_runs));
-    const has = keys.some((k) => k.provider === "deepseek");
-    setHasDeepseek(has);
-    if (has) aiKey.models("deepseek").then(setModels).catch(() => {});
+    setMyProviders(keys.map((k) => k.provider));
     const [counts, users] = await Promise.all([adminShared.usage(), adminUsers.list()]);
     setUsage(users.filter((u) => !u.is_admin).map((u) => ({ email: u.email, n: counts[u.id] ?? 0 })));
   }, []);
@@ -223,13 +224,22 @@ function SharedKeyAdmin() {
     reload().catch((e) => setMsg({ kind: "err", text: (e as Error).message }));
   }, [reload]);
 
+  const hasKey = myProviders.includes(provider);
+  useEffect(() => {
+    setModels([]);
+    setModelsError(null);
+    if (!hasKey) return;
+    aiKey.models(provider).then((ms) => setModels(ms.sort((a, b) => a.name.localeCompare(b.name)))).catch((e) => setModelsError((e as Error).message));
+  }, [provider, hasKey]);
+
   async function save(enabled?: boolean) {
     const r = runs.trim() === "" ? null : Number(runs);
     if (r !== null && (!Number.isInteger(r) || r < 0)) return setMsg({ kind: "err", text: "Giới hạn phải là số nguyên không âm." });
+    if (!model) return setMsg({ kind: "err", text: "Hãy chọn mô hình." });
     setBusy(true);
     try {
-      await adminShared.set({ ...(enabled === undefined ? {} : { enabled }), model: model || undefined, monthly_runs: r });
-      setMsg({ kind: "ok", text: enabled === false ? "Đã tắt key chung." : "Đã lưu." });
+      await adminShared.set({ ...(enabled === undefined ? {} : { enabled }), provider, model, monthly_runs: r });
+      setMsg({ kind: "ok", text: enabled === false ? "Đã tắt key chung." : `Đã lưu: ${providerName(provider)} · ${model}.` });
       await reload();
     } catch (e) {
       setMsg({ kind: "err", text: (e as Error).message });
@@ -242,53 +252,77 @@ function SharedKeyAdmin() {
     <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div className="row between">
         <h2>Key AI dùng chung (quản trị viên)</h2>
-        {shared?.enabled ? <span className="tag green">● Đang bật</span> : <span className="tag">Đang tắt</span>}
+        {shared?.enabled ? (
+          <span className="tag green">
+            ● Đang bật · {providerName(shared.provider)} · {shared.model}
+          </span>
+        ) : (
+          <span className="tag">Đang tắt</span>
+        )}
       </div>
       <p className="muted" style={{ margin: 0, lineHeight: 1.55 }}>
-        Cho các tài khoản khác dùng <b>key DeepSeek của bạn</b> để chạy kỹ năng AI. Tài khoản nào tự cài key riêng thì dùng key của họ.
-        Key không lộ ra với ai; tiền DeepSeek tính vào tài khoản của bạn.
+        Cho các tài khoản khác dùng <b>key AI của bạn</b> (một hãng bạn chọn) để chạy kỹ năng. Tài khoản chưa tự chọn hãng AI sẽ mặc định dùng
+        hãng và mô hình này; ai tự cài key riêng thì dùng key của họ. Key không lộ ra với ai; tiền tính vào tài khoản của bạn ở hãng đó.
       </p>
-      {hasDeepseek === false && (
+      <div className="row" style={{ alignItems: "flex-end" }}>
+        <label className="field" style={{ flex: "1 1 160px" }}>
+          Hãng AI
+          <select
+            className="select"
+            value={provider}
+            onChange={(e) => {
+              setProvider(e.target.value as Provider);
+              setModel("");
+            }}
+          >
+            {PROVIDERS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+                {myProviders.includes(p.id) ? "" : " (bạn chưa cài key)"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field" style={{ flex: "2 1 240px" }}>
+          Mô hình mặc định cho các tài khoản
+          <select className="select" value={model} onChange={(e) => setModel(e.target.value)} disabled={!hasKey}>
+            <option value="">— chọn mô hình —</option>
+            {!models.some((m) => m.id === model) && model && <option value={model}>{model}</option>}
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.id})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field" style={{ flex: "1 1 200px" }}>
+          Tối đa số lần chạy / tháng / tài khoản
+          <input className="input" inputMode="numeric" placeholder="không giới hạn" value={runs} onChange={(e) => setRuns(e.target.value)} />
+        </label>
+      </div>
+      {!hasKey && (
         <div className="notice info">
-          Bạn chưa cài API key DeepSeek. Vào <a href="#/ai/key">Xử lý AI → API key</a> để cài trước.
+          Bạn chưa cài API key {providerName(provider)}. Vào <a href="#/ai/key">Xử lý AI → API key</a> để cài trước.
         </div>
       )}
-      {hasDeepseek && (
-        <>
-          <div className="row" style={{ alignItems: "flex-end" }}>
-            <label className="field" style={{ flex: "1 1 220px" }}>
-              Mô hình mặc định cho các tài khoản
-              <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-                {!models.some((m) => m.id === model) && model && <option value={model}>{model}</option>}
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field" style={{ flex: "1 1 220px" }}>
-              Tối đa số lần chạy / tháng / tài khoản
-              <input className="input" inputMode="numeric" placeholder="không giới hạn" value={runs} onChange={(e) => setRuns(e.target.value)} />
-            </label>
-          </div>
-          <div className="row">
-            {shared?.enabled ? (
-              <>
-                <button className="btn primary" disabled={busy} onClick={() => save()}>
-                  Lưu
-                </button>
-                <button className="btn danger" disabled={busy} onClick={() => save(false)}>
-                  Tắt key chung
-                </button>
-              </>
-            ) : (
-              <button className="btn primary" disabled={busy} onClick={() => save(true)}>
-                Bật key chung
+      {modelsError && <div className="notice err small">{modelsError}</div>}
+      {hasKey && (
+        <div className="row">
+          {shared?.enabled ? (
+            <>
+              <button className="btn primary" disabled={busy} onClick={() => save()}>
+                Lưu
               </button>
-            )}
-          </div>
-        </>
+              <button className="btn danger" disabled={busy} onClick={() => save(false)}>
+                Tắt key chung
+              </button>
+            </>
+          ) : (
+            <button className="btn primary" disabled={busy} onClick={() => save(true)}>
+              Bật key chung
+            </button>
+          )}
+        </div>
       )}
       {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
       {usage.length > 0 && (

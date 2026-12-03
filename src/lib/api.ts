@@ -253,7 +253,7 @@ export async function myProfile(): Promise<{ email: string; is_admin: boolean } 
 }
 
 export const adminShared = {
-  set: (p: { enabled?: boolean; model?: string; monthly_runs?: number | null }) => invoke("admin-users", { action: "shared_set", ...p }),
+  set: (p: { enabled?: boolean; provider?: Provider; model?: string; monthly_runs?: number | null }) => invoke("admin-users", { action: "shared_set", ...p }),
   usage: () => invoke<{ counts: Record<string, number> }>("admin-users", { action: "shared_usage" }).then((r) => r.counts),
 };
 
