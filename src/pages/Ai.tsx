@@ -86,7 +86,7 @@ export default function Ai({ tab }: { tab: AiTab }) {
       </nav>
       {tab === "saved" && <SavedTab skills={skills} settings={settings} keys={keys} shared={shared} />}
       {tab === "paste" && <PasteTab onSaved={notifyResultsChanged} />}
-      {tab === "results" && <ResultsTab skills={skills} />}
+      {tab === "results" && <ResultsTab skills={skills} settings={settings} keys={keys} shared={shared} />}
       {tab === "skills" && <SkillsTab skills={skills} reload={reloadSkills} />}
       {tab === "key" && <KeyTab settings={settings} keys={keys} shared={shared} reload={reloadSettings} />}
     </main>
@@ -312,8 +312,25 @@ function dayLabel(iso: string): string {
   return same(d, today) ? `Hôm nay · ${dm}` : same(d, y) ? `Hôm qua · ${dm}` : `${dm}/${d.getFullYear()}`;
 }
 
-function ResultsTab({ skills }: { skills: Skill[] }) {
+function ResultsTab({
+  skills,
+  settings,
+  keys,
+  shared,
+}: {
+  skills: Skill[];
+  settings: AiSettings | null;
+  keys: AiKey[];
+  shared: SharedAi | null;
+}) {
   const [status, setStatus] = useState<"unread" | "read" | "all">("unread");
+  const [runSkill, setRunSkill] = useState("");
+  const [running, setRunning] = useState<{ done: number; total: number } | null>(null);
+  const [busyArticles, setBusyArticles] = useState<Set<number>>(new Set());
+  const hasKey = !!settings && (keys.some((k) => k.provider === settings.provider) || (!!shared?.enabled && shared.provider === settings.provider));
+  useEffect(() => {
+    if (!runSkill && skills.length) setRunSkill(skills[0].id);
+  }, [skills, runSkill]);
   const [skillId, setSkillId] = useState("");
   const [limit, setLimit] = useState(100);
   const [rows, setRows] = useState<AiResult[]>([]);
@@ -365,6 +382,52 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
 
   const allPicked = rows.length > 0 && picked.size === rows.length;
 
+  /** Chạy kỹ năng đang chọn cho các bài (mỗi bài một lần), ra kết quả mới. */
+  async function runAi(articleIds: number[]) {
+    const skill = skills.find((x) => x.id === runSkill);
+    const ids = [...new Set(articleIds)];
+    if (!skill || !ids.length) return;
+    if (!hasKey) {
+      setError("Bạn chưa có API key cho hãng AI đang chọn. Vào thẻ “API key” để cài.");
+      return;
+    }
+    setError(null);
+    setInfo(null);
+    setBusyArticles(new Set(ids));
+    setRunning({ done: 0, total: ids.length });
+    const queue = [...ids];
+    const errors: string[] = [];
+    let ok = 0;
+    let fatal: string | null = null;
+    async function worker() {
+      for (let id = queue.shift(); id !== undefined && !fatal; id = queue.shift()) {
+        try {
+          const r = await runSkillOn(skill!.id, { article_id: id });
+          if (r.error) {
+            errors.push(r.error);
+            if (/API key|hết tiền|giới hạn|chưa cài|hết \d+ lần/i.test(r.error)) fatal = r.error;
+          } else ok++;
+        } catch (e) {
+          const m = (e as Error).message;
+          errors.push(m);
+          if (/API key|hết tiền|giới hạn|chưa cài|hết \d+ lần/i.test(m)) fatal = m;
+        }
+        setRunning((p) => p && { ...p, done: p.done + 1 });
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    setRunning(null);
+    setBusyArticles(new Set());
+    setPicked(new Set());
+    notifyResultsChanged();
+    await reload();
+    if (errors.length) setError(`Xong ${ok} tin. ` + (fatal ? `Dừng lại vì: ${fatal}` : `${errors.length} tin bị lỗi: ${[...new Set(errors)].join("; ")}`));
+    else setInfo(`Đã chạy “${skill.name}” cho ${ok} tin. Kết quả mới nằm trên cùng.`);
+  }
+
+  const pickedArticles = rows.filter((r) => picked.has(r.id) && r.article_id != null).map((r) => r.article_id!);
+  const runSkillName = skills.find((x) => x.id === runSkill)?.name ?? "kỹ năng";
+
   return (
     <>
       <section className="panel row" style={{ padding: 14 }} aria-label="Bộ lọc kết quả">
@@ -375,7 +438,7 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
             </button>
           ))}
         </div>
-        <select className="select" aria-label="Kỹ năng" value={skillId} onChange={(e) => setSkillId(e.target.value)}>
+        <select className="select" aria-label="Lọc theo kỹ năng" value={skillId} onChange={(e) => setSkillId(e.target.value)}>
           <option value="">Mọi kỹ năng</option>
           {skills.map((s) => (
             <option key={s.id} value={s.id}>
@@ -383,7 +446,25 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
             </option>
           ))}
         </select>
+        <div className="spacer" />
+        <span className="small muted">Xử lý lại bằng AI:</span>
+        <select className="select" aria-label="Kỹ năng để chạy" value={runSkill} onChange={(e) => setRunSkill(e.target.value)}>
+          {skills.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+        <button className="btn green" disabled={!pickedArticles.length || !!running} onClick={() => runAi(pickedArticles)}>
+          {running ? `Đang chạy ${running.done}/${running.total}…` : `✨ Chạy cho ${pickedArticles.length} tin đã chọn`}
+        </button>
       </section>
+
+      {running && (
+        <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={running.total} aria-valuenow={running.done}>
+          <span style={{ width: `${(running.done / Math.max(1, running.total)) * 100}%` }} />
+        </div>
+      )}
 
       <section className="row" aria-label="Thao tác hàng loạt">
         <label className="check">
@@ -475,6 +556,17 @@ function ResultsTab({ skills }: { skills: Skill[] }) {
                 {r.status === "done" ? <div className="output">{r.output}</div> : <div className="err-text">{r.error}</div>}
               </div>
               <div className="result-actions">
+                {r.article_id != null && (
+                  <button
+                    className="btn sm green"
+                    disabled={!!running}
+                    title={`Chạy “${runSkillName}” cho tin này`}
+                    aria-label={`Chạy kỹ năng ${runSkillName} cho tin: ${r.title}`}
+                    onClick={() => runAi([r.article_id!])}
+                  >
+                    {busyArticles.has(r.article_id) ? "Đang chạy…" : "✨ Chạy AI"}
+                  </button>
+                )}
                 <button
                   className={`btn icon${r.is_read ? " on" : ""}`}
                   aria-label={r.is_read ? "Đánh dấu chưa đọc" : "Đánh dấu đã đọc"}

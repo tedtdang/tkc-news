@@ -375,7 +375,7 @@ export async function aiMonthUsage(): Promise<MonthUsage> {
   return check(await supabase.rpc("ai_month_usage")) as MonthUsage;
 }
 
-export async function runSkillOn(skillId: string, item: Pick<FeedItem, "source_id" | "article_id">) {
+export async function runSkillOn(skillId: string, item: { source_id?: string | null; article_id: number }) {
   return invoke<{ result: AiResult | null; error?: string }>("ai", {
     action: "run",
     skill_id: skillId,

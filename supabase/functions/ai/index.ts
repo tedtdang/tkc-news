@@ -106,10 +106,12 @@ Deno.serve(async (req) => {
           .eq("id", String(body.skill_id ?? "")).eq("user_id", user.id).maybeSingle();
         if (!skill) return json({ error: "Không tìm thấy kỹ năng." }, 404);
 
-        const { data: item } = await admin.from("feed_items")
+        // Tìm bài trong danh sách của người dùng. Chạy lại từ thẻ Kết quả thì chỉ có mã bài (không có kênh).
+        let itemQuery = admin.from("feed_items")
           .select("article_id, sources(name), articles(title,url,summary,body,published_at,transcript,transcript_source)")
-          .eq("user_id", user.id).eq("source_id", String(body.source_id ?? "")).eq("article_id", Number(body.article_id))
-          .maybeSingle();
+          .eq("user_id", user.id).eq("article_id", Number(body.article_id));
+        if (body.source_id) itemQuery = itemQuery.eq("source_id", String(body.source_id));
+        const { data: item } = await itemQuery.limit(1).maybeSingle();
         // deno-lint-ignore no-explicit-any
         const art = (item as any)?.articles;
         if (!item || !art) return json({ error: "Không tìm thấy bài báo." }, 404);
