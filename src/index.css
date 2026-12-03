@@ -279,3 +279,4 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
   .groups-side { position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow: hidden; }
   .groups-side .group-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
 }
+.btn.sm:disabled { opacity: 0.35; }

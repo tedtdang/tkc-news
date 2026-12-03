@@ -289,12 +289,12 @@ function GroupDetail({
     }
   }
 
-  function moveItem(index: number, delta: number) {
-    const to = index + delta;
-    if (to < 0 || to >= items.length) return;
+  /** Đưa tin lên đầu hoặc xuống cuối nhóm. */
+  function moveItemTo(index: number, where: "top" | "bottom") {
     const next = [...items];
     const [it] = next.splice(index, 1);
-    next.splice(to, 0, it);
+    if (where === "top") next.unshift(it);
+    else next.push(it);
     applyItemOrder(next);
   }
 
@@ -456,7 +456,7 @@ function GroupDetail({
         </div>
       )}
       {items.length > 1 && (
-        <div className="small muted">Kéo tay nắm ⋮⋮ (dùng được cả ngón tay) hoặc bấm ↑ ↓ để đổi thứ tự tin. Trên máy tính, kéo tin thả vào tên nhóm khác ở cột trái để chuyển nhóm.</div>
+        <div className="small muted">Kéo tay nắm ⋮⋮ để đổi thứ tự tin, hoặc bấm “Lên đầu” / “Xuống cuối”. Trên máy tính, kéo tin thả vào tên nhóm khác ở cột trái để chuyển nhóm.</div>
       )}
 
       {!loading && items.length === 0 && (
@@ -526,11 +526,11 @@ function GroupDetail({
                 ))}
               </div>
               <div className="result-actions">
-                <button className="btn icon" aria-label={`Đưa tin “${it.title}” lên trên`} title="Lên trên" disabled={idx === 0} onClick={() => moveItem(idx, -1)}>
-                  ↑
+                <button className="btn sm" title="Đưa tin lên đầu nhóm" aria-label={`Đưa tin “${it.title}” lên đầu nhóm`} disabled={idx === 0} onClick={() => moveItemTo(idx, "top")}>
+                  ⤒ Lên đầu
                 </button>
-                <button className="btn icon" aria-label={`Đưa tin “${it.title}” xuống dưới`} title="Xuống dưới" disabled={idx === items.length - 1} onClick={() => moveItem(idx, 1)}>
-                  ↓
+                <button className="btn sm" title="Đưa tin xuống cuối nhóm" aria-label={`Đưa tin “${it.title}” xuống cuối nhóm`} disabled={idx === items.length - 1} onClick={() => moveItemTo(idx, "bottom")}>
+                  ⤓ Xuống cuối
                 </button>
                 <ExtLink hideIfManual className="btn icon" href={it.url} aria-label="Mở bài gốc" title="Mở bài gốc">
                   <IconExternal />
