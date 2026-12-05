@@ -38,7 +38,15 @@ import ExtLink from "../components/ExtLink";
 import AddToGroup from "../components/AddToGroup";
 import PasteTab from "./PasteTab";
 import LocalModelPicker from "../components/LocalModelPicker";
-import { isLocalEngine, runLocalSkill } from "../lib/localAi";
+import { isLocalEngine, isWebLLMDownloaded, runLocalSkill } from "../lib/localAi";
+
+/** AI trong trình duyệt mà chưa tải mô hình thì chưa chạy được. */
+async function localNotReady(settings: AiSettings | null): Promise<string | null> {
+  if (settings?.provider !== "webllm") return null;
+  return (await isWebLLMDownloaded(settings.model))
+    ? null
+    : "Bạn chưa tải mô hình AI về trình duyệt. Vào thẻ “API key” → khung “AI chạy trên máy” → bấm “Tải mô hình này về máy” (làm một lần).";
+}
 
 export type AiTab = "saved" | "results" | "skills" | "key" | "paste";
 
@@ -113,6 +121,10 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
   const [notice, setNotice] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(null);
 
   const keyOf = (it: FeedItem) => `${it.source_id}:${it.article_id}`;
+  const [needDownload, setNeedDownload] = useState(false);
+  useEffect(() => {
+    localNotReady(settings).then((m) => setNeedDownload(!!m));
+  }, [settings]);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -151,6 +163,11 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
   async function run() {
     const skill = skills.find((s) => s.id === skillId);
     if (!skill || !chosen.length) return;
+    const notReady = await localNotReady(settings);
+    if (notReady) {
+      setNotice({ kind: "err", text: notReady });
+      return;
+    }
     const queue = [...chosen];
     const succeeded: FeedItem[] = [];
     const errors: string[] = [];
@@ -196,6 +213,17 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
 
   return (
     <>
+      {needDownload && (
+        <div className="notice info">
+          <span style={{ flex: 1 }}>
+            App đang dùng <b>AI chạy trong trình duyệt</b> nhưng bạn chưa tải mô hình về máy. Tải một lần (vài GB) rồi chạy kỹ năng miễn phí, hoặc
+            cài API key của một hãng AI.
+          </span>
+          <a className="btn sm primary" href="#/ai/key">
+            Tải mô hình
+          </a>
+        </div>
+      )}
       {!hasKey && settings && (
         <div className="notice info">
           <span style={{ flex: 1 }}>
@@ -398,6 +426,11 @@ function ResultsTab({
     if (!skill || !ids.length) return;
     if (!hasKey) {
       setError("Bạn chưa có API key cho hãng AI đang chọn. Vào thẻ “API key” để cài.");
+      return;
+    }
+    const notReady = await localNotReady(settings);
+    if (notReady) {
+      setError(notReady);
       return;
     }
     setError(null);

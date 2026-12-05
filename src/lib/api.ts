@@ -326,7 +326,8 @@ export interface AiResult {
   created_at: string;
 }
 
-const DEFAULT_SETTINGS: AiSettings = { provider: "anthropic", model: "claude-opus-5-5", monthly_limit_usd: null, monthly_limit_runs: null };
+/** Mặc định: AI chạy trong trình duyệt (người dùng tự tải mô hình về máy), không dùng key của ai. */
+const DEFAULT_SETTINGS: AiSettings = { provider: "webllm", model: "Qwen3.5-4B-q4f16_1-MLC", monthly_limit_usd: null, monthly_limit_runs: null };
 
 export interface SharedAi {
   provider: Provider;

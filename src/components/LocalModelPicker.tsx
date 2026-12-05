@@ -125,8 +125,8 @@ function WebLLMPanel({ settings, onUse, onMsg }: { settings: AiSettings; onUse: 
         </>
       )}
       <div className="row">
-        <button className="btn primary" disabled={!support?.ok || !!progress || isCurrent} onClick={download}>
-          {isCurrent ? "Đang dùng mô hình này" : cached[model] ? "Dùng mô hình này" : "Tải và dùng mô hình này"}
+        <button className="btn primary" disabled={!support?.ok || !!progress || (isCurrent && cached[model])} onClick={download}>
+          {!cached[model] ? "Tải mô hình này về máy" : isCurrent ? "Đang dùng mô hình này" : "Dùng mô hình này"}
         </button>
         <span className="small muted">Lần đầu tải mất vài phút tùy mạng; các lần sau dùng lại bản đã tải.</span>
       </div>
