@@ -658,3 +658,25 @@ export function saveLocal(p: {
     output_tokens: p.outputTokens ?? null,
   });
 }
+
+// ---------------------------------------------------------------- Copy kênh từ tài khoản khác
+export interface SharedSource {
+  id: string;
+  owner_email: string;
+  name: string;
+  url: string;
+  topic: string | null;
+  section: string | null;
+  method: string;
+  already: boolean;
+}
+
+export async function listSharedSources(): Promise<SharedSource[]> {
+  return check(await supabase.rpc("list_shared_sources")) as SharedSource[];
+}
+
+/** Copy kênh về danh sách của mình; trả về mã các kênh mới (kênh đã có thì bỏ qua). */
+export async function copySources(ids: string[]): Promise<string[]> {
+  const rows = check(await supabase.rpc("copy_sources", { p_ids: ids })) as (string | { copy_sources: string })[];
+  return rows.map((r) => (typeof r === "string" ? r : r.copy_sources));
+}

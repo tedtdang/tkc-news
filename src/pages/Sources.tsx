@@ -12,6 +12,7 @@ import {
   type SourceStat,
 } from "../lib/api";
 import SectionPicker from "../components/SectionPicker";
+import CopySources from "../components/CopySources";
 import { formatNumber, formatTime, methodLabel } from "../lib/format";
 import { IconRefresh } from "../components/Icons";
 
@@ -28,6 +29,7 @@ export default function Sources() {
   const [bulk, setBulk] = useState("");
   const [bulkTopic, setBulkTopic] = useState("");
   const [picker, setPicker] = useState<{ url: string; topic: string } | null>(null);
+  const [showCopy, setShowCopy] = useState(false);
 
   const reload = useCallback(async () => {
     const [s, st] = await Promise.all([listSources(), sourceStats()]);
@@ -46,6 +48,35 @@ export default function Sources() {
   const shown = topicFilter ? sources.filter((s) => s.topic === topicFilter) : sources;
   const total24h = [...stats.values()].reduce((n, s) => n + Number(s.last_24h), 0);
   const lastScan = sources.reduce<string | null>((m, s) => (s.last_scan_at && (!m || s.last_scan_at > m) ? s.last_scan_at : m), null);
+
+  /** Quét lần đầu các kênh vừa copy từ tài khoản khác. */
+  async function scanCopied(ids: string[]) {
+    if (!ids.length) {
+      setNotice({ kind: "info", text: "Các kênh đã chọn đều có sẵn trong danh sách của bạn." });
+      return;
+    }
+    await reload();
+    let found = 0;
+    const failed: string[] = [];
+    for (const id of ids) {
+      setBusy(id);
+      setNotice({ kind: "info", text: `Đã copy ${ids.length} kênh. Đang quét tin lần đầu…` });
+      try {
+        const r = await scan(id);
+        const rep = r.reports[0];
+        if (rep?.ok) found += rep.added;
+        else failed.push(rep?.name ?? id);
+      } catch {
+        failed.push(id);
+      }
+    }
+    setBusy(null);
+    setNotice({
+      kind: failed.length ? "err" : "ok",
+      text: `Đã copy ${ids.length} kênh, lấy được ${formatNumber(found)} tin.` + (failed.length ? ` Không quét được: ${failed.join(", ")}.` : ""),
+    });
+    await reload();
+  }
 
   async function addAndScan(rows: NewSource[], disableId: string | null = null) {
     setBusy("add");
@@ -182,11 +213,18 @@ export default function Sources() {
             {formatNumber(total24h)} tin trong 24 giờ qua · lần quét gần nhất {formatTime(lastScan)}
           </div>
         </div>
-        <button className="btn primary" onClick={scanAll} disabled={!!busy || sources.length === 0}>
-          <IconRefresh className={busy === "all" ? "spin" : undefined} />
-          Quét tất cả kênh
-        </button>
+        <div className="row">
+          <button className="btn" onClick={() => setShowCopy((v) => !v)} disabled={!!busy}>
+            Copy từ tài khoản khác
+          </button>
+          <button className="btn primary" onClick={scanAll} disabled={!!busy || sources.length === 0}>
+            <IconRefresh className={busy === "all" ? "spin" : undefined} />
+            Quét tất cả kênh
+          </button>
+        </div>
       </div>
+
+      {showCopy && <CopySources onCopied={scanCopied} onClose={() => setShowCopy(false)} />}
 
       {notice && (
         <div className={`notice ${notice.kind}`} role="status">

@@ -280,3 +280,8 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
   .groups-side .group-list { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }
 }
 .btn.sm:disabled { opacity: 0.35; }
+.copy-list { display: flex; flex-direction: column; gap: 14px; max-height: 480px; overflow-y: auto; padding-right: 4px; }
+.copy-owner { display: flex; flex-direction: column; gap: 6px; }
+.copy-row { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--input); cursor: pointer; }
+.copy-row input { width: 18px; height: 18px; accent-color: var(--primary); margin: 0; flex-shrink: 0; }
+.copy-row.done { opacity: 0.55; cursor: default; }
