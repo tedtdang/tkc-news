@@ -285,3 +285,15 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 .copy-row { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--input); cursor: pointer; }
 .copy-row input { width: 18px; height: 18px; accent-color: var(--primary); margin: 0; flex-shrink: 0; }
 .copy-row.done { opacity: 0.55; cursor: default; }
+
+/* Ô chọn nguồn: mục đang chọn nằm trên cùng khi mở */
+.ssel { position: relative; }
+.ssel-btn { display: inline-flex; align-items: center; gap: 10px; min-width: 170px; max-width: 260px; justify-content: space-between; cursor: pointer; text-align: left; }
+.ssel-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ssel-pop { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; width: max(100%, 300px); background: var(--panel); border: 1px solid var(--line-3); border-radius: 12px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ssel-search { min-height: 38px; font-size: 13px; }
+.ssel-list { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; position: relative; }
+.ssel-opt { padding: 9px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; overflow-wrap: anywhere; }
+.ssel-opt.active { background: #222227; }
+.ssel-opt.selected { color: var(--blue-text); font-weight: 600; background: var(--blue-bg); }
+.ssel-empty { padding: 9px 10px; color: var(--muted); font-size: 13px; }

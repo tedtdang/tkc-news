@@ -21,6 +21,7 @@ import { formatNumber, formatTime } from "../lib/format";
 import { IconBookmark, IconExternal, IconRefresh, IconSearch } from "../components/Icons";
 import ExtLink from "../components/ExtLink";
 import AddToGroup from "../components/AddToGroup";
+import SourceSelect from "../components/SourceSelect";
 
 const PAGE = 60;
 
@@ -299,14 +300,12 @@ export default function Feed() {
             </option>
           ))}
         </select>
-        <select className="select" aria-label="Nguồn" value={filters.source} onChange={(e) => set("source", e.target.value)}>
-          <option value="">Mọi nguồn</option>
-          {sources.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+        <SourceSelect
+          label="Nguồn"
+          value={filters.source}
+          options={sources.map((s) => ({ value: s.id, label: s.name }))}
+          onChange={(v) => set("source", v)}
+        />
         <label className="row" style={{ gap: 6 }}>
           <span className="muted small">Từ</span>
           <input className="input" type="date" value={filters.from} onChange={(e) => set("from", e.target.value)} />
