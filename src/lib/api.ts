@@ -278,7 +278,8 @@ export const PROVIDERS: { id: Provider; name: string; company: string; keyHint: 
     steps: "Đăng ký ở openrouter.ai → Credits: nạp tiền → Keys → Create Key. Một key dùng được hàng trăm mô hình." },
 ];
 
-export const providerName = (p: string | null | undefined) => PROVIDERS.find((x) => x.id === p)?.name ?? p ?? "";
+export const providerName = (p: string | null | undefined) =>
+  p === "webllm" ? "Trên máy (trình duyệt)" : p === "ollama" ? "Trên máy (Ollama)" : PROVIDERS.find((x) => x.id === p)?.name ?? p ?? "";
 
 export interface ModelOption {
   id: string;
@@ -287,7 +288,8 @@ export interface ModelOption {
 }
 
 export interface AiSettings {
-  provider: Provider;
+  /** Hãng AI qua API, hoặc "webllm" / "ollama" (AI chạy trên máy). */
+  provider: Provider | "webllm" | "ollama";
   model: string;
   monthly_limit_usd: number | null;
   monthly_limit_runs: number | null;
@@ -616,4 +618,42 @@ export async function moveToGroupByName(fromId: string, name: string, articleIds
   const group = existing ?? (await createGroup(clean));
   const moved = check(await supabase.rpc("move_group_items", { p_from: fromId, p_to: group.id, p_article_ids: articleIds })) as number;
   return { group: group.name, moved };
+}
+
+// ---------------------------------------------------------------- AI chạy trên máy người dùng
+export interface LocalPrepared {
+  system: string;
+  prompt: string;
+  note: string;
+  skill_name: string;
+  title: string;
+}
+
+/** Máy chủ chuẩn bị đề bài (nội dung bài + hướng dẫn kỹ năng) để AI trên máy chạy. */
+export function prepareLocal(skillId: string, item: { source_id?: string | null; article_id: number }, maxChars: number) {
+  return invoke<LocalPrepared>("ai", { action: "prepare", skill_id: skillId, source_id: item.source_id, article_id: item.article_id, max_chars: maxChars });
+}
+
+/** Lưu kết quả do AI trên máy tạo ra vào thẻ Kết quả. */
+export function saveLocal(p: {
+  skillId: string;
+  articleId: number;
+  engine: "webllm" | "ollama";
+  model: string;
+  output?: string;
+  error?: string;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+}) {
+  return invoke<{ result: AiResult }>("ai", {
+    action: "save_local",
+    skill_id: p.skillId,
+    article_id: p.articleId,
+    engine: p.engine,
+    model: p.model,
+    output: p.output,
+    error: p.error,
+    input_tokens: p.inputTokens ?? null,
+    output_tokens: p.outputTokens ?? null,
+  });
 }

@@ -3,10 +3,13 @@
 //   delete_key  – xóa API key của một hãng
 //   models      – danh sách mô hình của một hãng (dùng key đã lưu)
 //   run         – chạy một kỹ năng trên một bài đã lưu, ghi kết quả vào ai_results
+//   prepare     – chuẩn bị đề bài (nội dung bài + hướng dẫn kỹ năng) để chạy AI ngay trên máy người dùng
+//   save_local  – lưu kết quả do AI trên máy người dùng tạo ra
 import { defaultFetcher } from "../_shared/collect.ts";
 import { extractArticleText, isSocial, isYouTube } from "../_shared/parse.ts";
 import { geminiTranscribe, isProvider, listModels, pickGeminiForVideo, runOn, SkillError, validateKeyFormat, type Provider } from "../_shared/providers.ts";
 import { getTranscript } from "../_shared/youtube.ts";
+import { buildPrompt, SYSTEM } from "../_shared/claude.ts";
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
 
 Deno.serve(async (req) => {
@@ -37,6 +40,83 @@ Deno.serve(async (req) => {
       if (data) return { key: data as string, source: "shared" };
     }
     return null;
+  };
+
+  /** Lấy kỹ năng và nội dung bài (toàn văn, lời thoại video, tin dán…) để đưa cho AI. */
+  const prepareItem = async (
+    articleId: number,
+    sourceId: string | null,
+    skillId: string,
+    ctx: { provider: string; model: string },
+  ) => {
+    const { data: skill } = await admin.from("skills").select("id,name,instructions")
+      .eq("id", skillId).eq("user_id", user.id).maybeSingle();
+    if (!skill) return { error: "Không tìm thấy kỹ năng." } as const;
+
+    // Tìm bài trong danh sách của người dùng. Chạy lại từ thẻ Kết quả thì chỉ có mã bài (không có kênh).
+    let itemQuery = admin.from("feed_items")
+      .select("article_id, sources(name), articles(title,url,summary,body,published_at,transcript,transcript_source)")
+      .eq("user_id", user.id).eq("article_id", articleId);
+    if (sourceId) itemQuery = itemQuery.eq("source_id", sourceId);
+    const { data: item } = await itemQuery.limit(1).maybeSingle();
+    // deno-lint-ignore no-explicit-any
+    const art = (item as any)?.articles;
+    if (!item || !art) return { error: "Không tìm thấy bài báo." } as const;
+    // deno-lint-ignore no-explicit-any
+    const sourceName: string | null = (item as any).sources?.name ?? null;
+
+    let text = "";
+    let truncated = false;
+    let note = "";
+    if (art.body || String(art.url).startsWith("manual://")) {
+      // Tin dán từ ngoài: dùng toàn văn đã dán.
+      text = art.body ?? art.summary ?? "";
+      truncated = text.length > 60000;
+      if (truncated) text = text.slice(0, 60000);
+    } else if (isYouTube(art.url)) {
+      // Video: tóm tắt dựa trên lời thoại. Lấy phụ đề YouTube; nếu bị chặn thì nhờ Gemini nghe video.
+      let transcript: string | null = art.transcript ?? null;
+      let tError = "";
+      if (!transcript) {
+        const cap = await getTranscript(art.url, defaultFetcher).catch(() => null);
+        if (cap) {
+          transcript = cap.text;
+          await admin.from("articles").update({ transcript, transcript_source: "captions" }).eq("id", articleId);
+        }
+      }
+      if (!transcript) {
+        const gKey = (await getKey("google"))?.key ?? null;
+        if (gKey) {
+          try {
+            const gModel = ctx.provider === "google" ? ctx.model : pickGeminiForVideo(await listModels("google", gKey));
+            if (!gModel) throw new SkillError("Không tìm thấy mô hình Gemini phù hợp.");
+            transcript = await geminiTranscribe(gKey, gModel, art.url);
+            await admin.from("articles").update({ transcript, transcript_source: "gemini" }).eq("id", articleId);
+          } catch (e) {
+            tError = e instanceof Error ? e.message : String(e);
+          }
+        }
+      }
+      if (transcript) {
+        truncated = transcript.length > 60000;
+        text = `(Đây là lời thoại của video YouTube.)\n\n${truncated ? transcript.slice(0, 60000) : transcript}\n\nMô tả video: ${art.summary ?? ""}`;
+      } else {
+        text = `(Đây là video YouTube nhưng không lấy được lời thoại. Chỉ có tiêu đề và phần mô tả.)\n\n${art.summary ?? ""}`;
+        note = tError
+          ? `(Tóm tắt từ mô tả video, vì không lấy được lời thoại: ${tError})\n\n`
+          : "(Tóm tắt từ mô tả video, vì YouTube chặn lấy phụ đề. Cài API key Gemini để AI nghe được lời thoại.)\n\n";
+      }
+    } else if (isSocial(art.url)) {
+      // Bài Facebook: nội dung đã có trong RSS; trang Facebook chặn đọc tự động.
+      text = `(Đây là bài đăng Facebook.)\n\n${art.summary ?? ""}`;
+    } else {
+      try {
+        const page = await defaultFetcher(art.url);
+        if (page.status >= 200 && page.status < 300) ({ text, truncated } = extractArticleText(page.body));
+      } catch { /* bỏ qua, dùng mô tả */ }
+      if (text.length < 200 && art.summary) text = [art.summary, text].filter(Boolean).join("\n\n");
+    }
+    return { skill, art, sourceName, text, truncated, note } as const;
   };
 
   try {
@@ -102,74 +182,12 @@ Deno.serve(async (req) => {
           }
         }
 
-        const { data: skill } = await admin.from("skills").select("id,name,instructions")
-          .eq("id", String(body.skill_id ?? "")).eq("user_id", user.id).maybeSingle();
-        if (!skill) return json({ error: "Không tìm thấy kỹ năng." }, 404);
-
-        // Tìm bài trong danh sách của người dùng. Chạy lại từ thẻ Kết quả thì chỉ có mã bài (không có kênh).
-        let itemQuery = admin.from("feed_items")
-          .select("article_id, sources(name), articles(title,url,summary,body,published_at,transcript,transcript_source)")
-          .eq("user_id", user.id).eq("article_id", Number(body.article_id));
-        if (body.source_id) itemQuery = itemQuery.eq("source_id", String(body.source_id));
-        const { data: item } = await itemQuery.limit(1).maybeSingle();
-        // deno-lint-ignore no-explicit-any
-        const art = (item as any)?.articles;
-        if (!item || !art) return json({ error: "Không tìm thấy bài báo." }, 404);
-        // deno-lint-ignore no-explicit-any
-        const sourceName: string | null = (item as any).sources?.name ?? null;
-
-        // Lấy nội dung bài; nếu trang chặn thì dùng tiêu đề + mô tả có sẵn.
-        let text = "";
-        let truncated = false;
-        let note = "";
-        if (art.body || String(art.url).startsWith("manual://")) {
-          // Tin dán từ ngoài: dùng toàn văn đã dán.
-          text = art.body ?? art.summary ?? "";
-          truncated = text.length > 60000;
-          if (truncated) text = text.slice(0, 60000);
-        } else if (isYouTube(art.url)) {
-          // Video: tóm tắt dựa trên lời thoại. Lấy phụ đề YouTube; nếu bị chặn thì nhờ Gemini nghe video.
-          let transcript: string | null = art.transcript ?? null;
-          let tError = "";
-          if (!transcript) {
-            const cap = await getTranscript(art.url, defaultFetcher).catch(() => null);
-            if (cap) {
-              transcript = cap.text;
-              await admin.from("articles").update({ transcript, transcript_source: "captions" }).eq("id", Number(body.article_id));
-            }
-          }
-          if (!transcript) {
-            const gKey = (await getKey("google"))?.key ?? null;
-            if (gKey) {
-              try {
-                const gModel = provider === "google" ? settings.model : pickGeminiForVideo(await listModels("google", gKey));
-                if (!gModel) throw new SkillError("Không tìm thấy mô hình Gemini phù hợp.");
-                transcript = await geminiTranscribe(gKey, gModel, art.url);
-                await admin.from("articles").update({ transcript, transcript_source: "gemini" }).eq("id", Number(body.article_id));
-              } catch (e) {
-                tError = e instanceof Error ? e.message : String(e);
-              }
-            }
-          }
-          if (transcript) {
-            truncated = transcript.length > 60000;
-            text = `(Đây là lời thoại của video YouTube.)\n\n${truncated ? transcript.slice(0, 60000) : transcript}\n\nMô tả video: ${art.summary ?? ""}`;
-          } else {
-            text = `(Đây là video YouTube nhưng không lấy được lời thoại. Chỉ có tiêu đề và phần mô tả.)\n\n${art.summary ?? ""}`;
-            note = tError
-              ? `(Tóm tắt từ mô tả video, vì không lấy được lời thoại: ${tError})\n\n`
-              : "(Tóm tắt từ mô tả video, vì YouTube chặn lấy phụ đề. Cài API key Gemini để AI nghe được lời thoại.)\n\n";
-          }
-        } else if (isSocial(art.url)) {
-          // Bài Facebook: nội dung đã có trong RSS; trang Facebook chặn đọc tự động.
-          text = `(Đây là bài đăng Facebook.)\n\n${art.summary ?? ""}`;
-        } else {
-          try {
-            const page = await defaultFetcher(art.url);
-            if (page.status >= 200 && page.status < 300) ({ text, truncated } = extractArticleText(page.body));
-          } catch { /* bỏ qua, dùng mô tả */ }
-          if (text.length < 200 && art.summary) text = [art.summary, text].filter(Boolean).join("\n\n");
-        }
+        const prep = await prepareItem(Number(body.article_id), body.source_id ? String(body.source_id) : null, String(body.skill_id ?? ""), {
+          provider,
+          model: settings.model,
+        });
+        if ("error" in prep) return json({ error: prep.error }, 404);
+        const { skill, art, sourceName, text, truncated, note } = prep;
 
         const base = {
           user_id: user.id,
@@ -202,6 +220,64 @@ Deno.serve(async (req) => {
             .insert({ ...base, status: "error", error: msg, model: settings.model }).select().single();
           return json({ result: row, error: msg }, 200);
         }
+      }
+
+      case "prepare": {
+        // AI chạy trên máy người dùng: máy chủ chỉ chuẩn bị đề bài, không gọi hãng AI nào (trừ Gemini nghe video nếu có key).
+        const maxChars = Math.max(1000, Math.min(60000, Number(body.max_chars) || 60000));
+        const prep = await prepareItem(Number(body.article_id), body.source_id ? String(body.source_id) : null, String(body.skill_id ?? ""), {
+          provider: "local",
+          model: "",
+        });
+        if ("error" in prep) return json({ error: prep.error }, 404);
+        let text = prep.text;
+        let truncated = prep.truncated;
+        if (text.length > maxChars) {
+          text = text.slice(0, maxChars).replace(/\s+\S*$/, "");
+          truncated = true;
+        }
+        const article = { title: prep.art.title, url: prep.art.url, source: prep.sourceName, published: prep.art.published_at, text, truncated };
+        return json({
+          system: SYSTEM,
+          prompt: buildPrompt(prep.skill.instructions, article),
+          note: prep.note,
+          skill_name: prep.skill.name,
+          title: prep.art.title,
+        });
+      }
+
+      case "save_local": {
+        const engine = body.engine === "ollama" ? "ollama" : "webllm";
+        const prep0 = await admin.from("skills").select("id,name").eq("id", String(body.skill_id ?? "")).eq("user_id", user.id).maybeSingle();
+        if (!prep0.data) return json({ error: "Không tìm thấy kỹ năng." }, 404);
+        const { data: item } = await admin.from("feed_items")
+          .select("article_id, sources(name), articles(title,url)")
+          .eq("user_id", user.id).eq("article_id", Number(body.article_id)).limit(1).maybeSingle();
+        // deno-lint-ignore no-explicit-any
+        const art = (item as any)?.articles;
+        if (!item || !art) return json({ error: "Không tìm thấy bài báo." }, 404);
+        const ok = typeof body.output === "string" && body.output.trim().length > 0;
+        const { data: row, error } = await admin.from("ai_results").insert({
+          user_id: user.id,
+          article_id: Number(body.article_id),
+          // deno-lint-ignore no-explicit-any
+          source_name: (item as any).sources?.name ?? null,
+          title: art.title,
+          url: art.url,
+          skill_id: prep0.data.id,
+          skill_name: prep0.data.name,
+          provider: engine,
+          key_source: "local",
+          model: String(body.model ?? "").slice(0, 200) || null,
+          status: ok ? "done" : "error",
+          output: ok ? String(body.output).slice(0, 100000) : null,
+          error: ok ? null : String(body.error ?? "AI trên máy không trả về nội dung.").slice(0, 500),
+          input_tokens: Number.isFinite(body.input_tokens) ? body.input_tokens : null,
+          output_tokens: Number.isFinite(body.output_tokens) ? body.output_tokens : null,
+          cost_usd: 0,
+        }).select().single();
+        if (error) throw new Error(error.message);
+        return json({ result: row });
       }
 
       default:

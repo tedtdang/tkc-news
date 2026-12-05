@@ -37,8 +37,16 @@ import { IconCheck, IconExternal } from "../components/Icons";
 import ExtLink from "../components/ExtLink";
 import AddToGroup from "../components/AddToGroup";
 import PasteTab from "./PasteTab";
+import LocalModelPicker from "../components/LocalModelPicker";
+import { isLocalEngine, runLocalSkill } from "../lib/localAi";
 
 export type AiTab = "saved" | "results" | "skills" | "key" | "paste";
+
+/** Chạy kỹ năng bằng hãng AI qua API, hoặc bằng AI trên máy nếu người dùng chọn vậy. */
+function runAny(settings: AiSettings | null, skillId: string, item: { source_id?: string | null; article_id: number }) {
+  if (settings && isLocalEngine(settings.provider)) return runLocalSkill(settings.provider, settings.model, skillId, item);
+  return runSkillOn(skillId, item);
+}
 
 export function notifyResultsChanged() {
   window.dispatchEvent(new Event("tkc:results-changed"));
@@ -128,7 +136,7 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
 
   const chosen = items.filter((i) => picked.has(keyOf(i)));
   const allPicked = items.length > 0 && chosen.length === items.length;
-  const hasKey = !!settings && (keys.some((k) => k.provider === settings.provider) || (!!shared?.enabled && shared.provider === settings.provider));
+  const hasKey = !!settings && (isLocalEngine(settings.provider) || keys.some((k) => k.provider === settings.provider) || (!!shared?.enabled && shared.provider === settings.provider));
   const running = progress !== null && progress.done < progress.total;
 
   function toggle(it: FeedItem) {
@@ -152,7 +160,7 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
     async function worker() {
       for (let it = queue.shift(); it && !fatal; it = queue.shift()) {
         try {
-          const r = await runSkillOn(skill!.id, it);
+          const r = await runAny(settings, skill!.id, it);
           if (r.error) {
             errors.push(r.error);
             // Lỗi do key/tiền/giới hạn: dừng luôn, không chạy tiếp các tin còn lại.
@@ -166,7 +174,8 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
         setProgress((p) => p && { ...p, done: p.done + 1, failed: errors.length });
       }
     }
-    await Promise.all([worker(), worker()]);
+    // AI trên máy chạy từng tin một (máy chỉ chạy được một mô hình mỗi lúc).
+    await Promise.all(settings && isLocalEngine(settings.provider) ? [worker()] : [worker(), worker()]);
     setProgress((p) => p && { ...p, done: p.total });
     if (unsaveAfter && succeeded.length) await setSavedMany(succeeded, false);
     notifyResultsChanged();
@@ -327,7 +336,7 @@ function ResultsTab({
   const [runSkill, setRunSkill] = useState("");
   const [running, setRunning] = useState<{ done: number; total: number } | null>(null);
   const [busyArticles, setBusyArticles] = useState<Set<number>>(new Set());
-  const hasKey = !!settings && (keys.some((k) => k.provider === settings.provider) || (!!shared?.enabled && shared.provider === settings.provider));
+  const hasKey = !!settings && (isLocalEngine(settings.provider) || keys.some((k) => k.provider === settings.provider) || (!!shared?.enabled && shared.provider === settings.provider));
   useEffect(() => {
     if (!runSkill && skills.length) setRunSkill(skills[0].id);
   }, [skills, runSkill]);
@@ -402,7 +411,7 @@ function ResultsTab({
     async function worker() {
       for (let id = queue.shift(); id !== undefined && !fatal; id = queue.shift()) {
         try {
-          const r = await runSkillOn(skill!.id, { article_id: id });
+          const r = await runAny(settings, skill!.id, { article_id: id });
           if (r.error) {
             errors.push(r.error);
             if (/API key|hết tiền|giới hạn|chưa cài|hết \d+ lần/i.test(r.error)) fatal = r.error;
@@ -415,7 +424,7 @@ function ResultsTab({
         setRunning((p) => p && { ...p, done: p.done + 1 });
       }
     }
-    await Promise.all([worker(), worker()]);
+    await Promise.all(settings && isLocalEngine(settings.provider) ? [worker()] : [worker(), worker()]);
     setRunning(null);
     setBusyArticles(new Set());
     setPicked(new Set());
@@ -800,6 +809,7 @@ function KeyTab({ settings, keys, shared, reload }: { settings: AiSettings | nul
           </div>
         )}
         {settings && <ModelPicker settings={settings} keys={keys} shared={shared} reload={reload} onMsg={setMsg} />}
+        {settings && <LocalModelPicker settings={settings} reload={reload} onMsg={setMsg} />}
         {msg && <div className={`notice ${msg.kind}`} role="status">{msg.text}</div>}
 
         <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -923,7 +933,7 @@ function ModelPicker({
   reload: () => void;
   onMsg: (m: { kind: "ok" | "err"; text: string } | null) => void;
 }) {
-  const [provider, setProvider] = useState<Provider>(settings.provider);
+  const [provider, setProvider] = useState<Provider>(isLocalEngine(settings.provider) ? "google" : settings.provider);
   const [model, setModel] = useState(settings.model);
   const [models, setModels] = useState<ModelOption[]>([]);
   const [loading, setLoading] = useState(false);
@@ -933,7 +943,7 @@ function ModelPicker({
   const hasKey = keys.some((k) => k.provider === provider) || sharedFor(provider);
 
   useEffect(() => {
-    setProvider(settings.provider);
+    setProvider(isLocalEngine(settings.provider) ? "google" : settings.provider);
     setModel(settings.model);
   }, [settings]);
 
