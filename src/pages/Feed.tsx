@@ -24,8 +24,26 @@ import AddToGroup from "../components/AddToGroup";
 
 const PAGE = 60;
 
+// Nhớ nguồn đã chọn lần cuối (trong trình duyệt này).
+const SOURCE_KEY = "tkc.feed.source";
+function savedSource(): string {
+  try {
+    return localStorage.getItem(SOURCE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+function saveSource(id: string) {
+  try {
+    if (id) localStorage.setItem(SOURCE_KEY, id);
+    else localStorage.removeItem(SOURCE_KEY);
+  } catch {
+    /* không lưu được thì thôi */
+  }
+}
+
 export default function Feed() {
-  const [filters, setFilters] = useState<FeedFilters>(emptyFilters);
+  const [filters, setFilters] = useState<FeedFilters>(() => ({ ...emptyFilters, source: savedSource() }));
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<FeedItem[]>([]);
   const [stats, setStats] = useState<FeedStats | null>(null);
@@ -71,13 +89,23 @@ export default function Feed() {
   }, [filters]);
 
   useEffect(() => {
-    listSources().then(setSources).catch(() => {});
+    listSources()
+      .then((list) => {
+        setSources(list);
+        // Nguồn đã nhớ không còn (đã xóa) thì bỏ lọc.
+        setFilters((f) => (f.source && !list.some((x) => x.id === f.source) ? { ...f, source: "" } : f));
+      })
+      .catch(() => {});
     feedCategories().then(setCategories).catch(() => {});
   }, []);
 
   useEffect(() => {
     load(filters);
   }, [filters, load]);
+
+  useEffect(() => {
+    saveSource(filters.source);
+  }, [filters.source]);
 
   // Tìm kiếm: chờ người dùng gõ xong 0,4 giây.
   useEffect(() => {
