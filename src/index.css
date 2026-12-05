@@ -297,3 +297,5 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 .ssel-opt.active { background: #222227; }
 .ssel-opt.selected { color: var(--blue-text); font-weight: 600; background: var(--blue-bg); }
 .ssel-empty { padding: 9px 10px; color: var(--muted); font-size: 13px; }
+.edit-item { display: flex; flex-direction: column; gap: 10px; background: #131315; border: 1px solid var(--blue-line); border-radius: 12px; padding: 12px; }
+.edited-content { border-left: 3px solid #3b8cf0; padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 4px; }

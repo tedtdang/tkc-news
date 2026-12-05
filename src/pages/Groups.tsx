@@ -7,6 +7,7 @@ import {
   listGroupItems,
   listGroups,
   moveToGroupByName,
+  editGroupItem,
   reorderGroupItems,
   reorderGroups,
   providerName,
@@ -241,6 +242,8 @@ function GroupDetail({
   onInfo: (m: string) => void;
 }) {
   const [dragItem, setDragItem] = useState<number | null>(null);
+  const [editing, setEditing] = useState<{ articleId: number; title: string; content: string } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [items, setItems] = useState<GroupItem[]>([]);
   const sortItems = useSortable(items, (i) => i.article_id, (next) => applyItemOrder(next));
   const [moveName, setMoveName] = useState("");
@@ -307,6 +310,27 @@ function GroupDetail({
     next.splice(to, 0, it);
     setDragItem(null);
     applyItemOrder(next);
+  }
+
+  async function saveEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setSavingEdit(true);
+    try {
+      await editGroupItem(group.id, editing.articleId, { title: editing.title, content: editing.content });
+      setItems((xs) =>
+        xs.map((x) =>
+          x.article_id === editing.articleId
+            ? { ...x, title: editing.title.trim() || "(không tiêu đề)", content: editing.content.trim() || null, edited_at: new Date().toISOString() }
+            : x,
+        ),
+      );
+      setEditing(null);
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setSavingEdit(false);
+    }
   }
 
   async function moveSelected(e: FormEvent) {
@@ -474,7 +498,7 @@ function GroupDetail({
               key={it.article_id}
               {...sortItems.rowProps(it)}
               className={`list-row${dragItem === it.article_id || sortItems.dragId === String(it.article_id) ? " dragging" : ""}`}
-              draggable
+              draggable={editing?.articleId !== it.article_id}
               onDragStart={(e) => {
                 setDragItem(it.article_id);
                 const ids = picked.has(it.article_id) ? [...picked] : [it.article_id];
@@ -510,9 +534,51 @@ function GroupDetail({
                   <span style={{ color: "var(--link)", fontWeight: 600 }}>{it.source_name}</span>
                   <span className="muted">{formatTime(it.published_at ?? it.added_at)}</span>
                 </div>
-                <ExtLink className="list-title" href={it.url}>
-                  {it.title}
-                </ExtLink>
+                {editing?.articleId === it.article_id ? (
+                  <form className="edit-item" onSubmit={saveEdit}>
+                    <label className="field">
+                      Tiêu đề
+                      <input
+                        className="input"
+                        value={editing.title}
+                        maxLength={300}
+                        autoFocus
+                        onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                      />
+                    </label>
+                    <label className="field">
+                      Nội dung
+                      <textarea
+                        className="textarea"
+                        value={editing.content}
+                        rows={Math.min(16, Math.max(5, editing.content.split("\n").length + 1))}
+                        placeholder="Viết hoặc chỉnh nội dung tin…"
+                        onChange={(e) => setEditing({ ...editing, content: e.target.value })}
+                      />
+                    </label>
+                    <div className="row">
+                      <button className="btn sm primary" disabled={savingEdit}>
+                        {savingEdit ? "Đang lưu…" : "Lưu"}
+                      </button>
+                      <button type="button" className="btn sm" onClick={() => setEditing(null)}>
+                        Hủy
+                      </button>
+                      <span className="small muted">Chỉ sửa tin trong nhóm này; bài gốc và kết quả AI không đổi.</span>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    <ExtLink className="list-title" href={it.url}>
+                      {it.title}
+                    </ExtLink>
+                    {it.content && (
+                      <div className="edited-content">
+                        <div className="output">{it.content}</div>
+                        <div className="small muted">Đã sửa {it.edited_at ? formatTime(it.edited_at) : ""}</div>
+                      </div>
+                    )}
+                  </>
+                )}
                 {rs.map((r) => (
                   <details key={r.id} className="ai-out">
                     <summary>
@@ -526,6 +592,15 @@ function GroupDetail({
                 ))}
               </div>
               <div className="result-actions">
+                <button
+                  className="btn sm"
+                  title="Sửa tiêu đề và nội dung"
+                  aria-label={`Sửa tin “${it.title}”`}
+                  disabled={editing?.articleId === it.article_id}
+                  onClick={() => setEditing({ articleId: it.article_id, title: it.title, content: it.content ?? rs[0]?.output ?? "" })}
+                >
+                  ✎ Sửa
+                </button>
                 <button className="btn sm" title="Đưa tin lên đầu nhóm" aria-label={`Đưa tin “${it.title}” lên đầu nhóm`} disabled={idx === 0} onClick={() => moveItemTo(idx, "top")}>
                   ⤒ Lên đầu
                 </button>

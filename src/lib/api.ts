@@ -468,6 +468,9 @@ export interface GroupItem {
   published_at: string | null;
   added_at: string;
   sort: number | null;
+  /** Nội dung người dùng tự sửa cho tin trong nhóm này. */
+  content: string | null;
+  edited_at: string | null;
 }
 
 /** Thông tin tối thiểu của một tin để đưa vào nhóm. */
@@ -679,4 +682,15 @@ export async function listSharedSources(): Promise<SharedSource[]> {
 export async function copySources(ids: string[]): Promise<string[]> {
   const rows = check(await supabase.rpc("copy_sources", { p_ids: ids })) as (string | { copy_sources: string })[];
   return rows.map((r) => (typeof r === "string" ? r : r.copy_sources));
+}
+
+/** Sửa tiêu đề và nội dung của một tin trong nhóm (không đổi bài gốc hay kết quả AI). */
+export async function editGroupItem(groupId: string, articleId: number, p: { title: string; content: string }) {
+  check(
+    await supabase
+      .from("news_group_items")
+      .update({ title: p.title.trim().slice(0, 300) || "(không tiêu đề)", content: p.content.trim() || null, edited_at: new Date().toISOString() })
+      .eq("group_id", groupId)
+      .eq("article_id", articleId),
+  );
 }
