@@ -303,7 +303,9 @@ export default function Feed() {
         <SourceSelect
           label="Nguồn"
           value={filters.source}
-          options={sources.map((s) => ({ value: s.id, label: s.name }))}
+          options={sources
+            .map((s) => ({ value: s.id, label: s.name }))
+            .sort((a, b) => a.label.localeCompare(b.label, "vi", { sensitivity: "base", numeric: true }))}
           onChange={(v) => set("source", v)}
         />
         <label className="row" style={{ gap: 6 }}>
