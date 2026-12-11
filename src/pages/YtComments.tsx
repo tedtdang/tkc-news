@@ -23,6 +23,15 @@ const HOURS = [
 ] as const;
 
 type View = "author" | "list";
+type CopyFmt = "full" | "name_link" | "name_channel" | "link" | "text";
+
+const COPY_FORMATS: [CopyFmt, string][] = [
+  ["full", "Tên + bình luận + link bình luận"],
+  ["name_link", "Tên + link bình luận"],
+  ["name_channel", "Tên + link kênh người viết"],
+  ["link", "Chỉ link bình luận"],
+  ["text", "Chỉ nội dung bình luận"],
+];
 type Sort = "length" | "time" | "likes";
 
 interface Prefs {
@@ -49,6 +58,21 @@ function savePrefs(p: Prefs) {
 
 const videoUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const commentUrl = (c: YtComment) => `${videoUrl(c.video_id)}&lc=${encodeURIComponent(c.id)}`;
+
+function formatComment(c: YtComment, fmt: CopyFmt): string {
+  switch (fmt) {
+    case "full":
+      return `${c.author}\n${c.text}\nLink: ${commentUrl(c)}`;
+    case "name_link":
+      return `${c.author} — ${commentUrl(c)}`;
+    case "name_channel":
+      return `${c.author} — ${c.author_url ?? "(không có link kênh)"}`;
+    case "link":
+      return commentUrl(c);
+    case "text":
+      return c.text;
+  }
+}
 
 function csvCell(v: string | number | boolean) {
   const s = String(v);
@@ -85,6 +109,15 @@ export default function YtComments() {
   const [sort, setSort] = useState<Sort>("length");
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [fmt, setFmt] = useState<CopyFmt>(() => {
+    try {
+      return (localStorage.getItem("tkc.ytcomments.fmt") as CopyFmt) || "full";
+    } catch {
+      return "full";
+    }
+  });
+  const [flash, setFlash] = useState<string | null>(null);
 
   useEffect(() => {
     youtubeKeyLast4().then(setKeyLast4).catch(() => setKeyLast4(null));
@@ -133,6 +166,7 @@ export default function YtComments() {
       // Chọn kênh từ danh sách Kênh nguồn thì dùng link của kênh đó.
       const src = ytSources.find((s) => s.name === ch);
       setResult(await channelComments(src?.url ?? ch, prefs.hours, prefs.maxVideos));
+      setPicked(new Set());
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -191,17 +225,61 @@ export default function YtComments() {
     setTimeout(() => setCopied(false), 1500);
   }
 
-  function downloadCsv() {
+  function changeFmt(f: CopyFmt) {
+    setFmt(f);
+    try {
+      localStorage.setItem("tkc.ytcomments.fmt", f);
+    } catch {
+      /* bỏ qua */
+    }
+  }
+
+  function showFlash(text: string) {
+    setFlash(text);
+    setTimeout(() => setFlash((x) => (x === text ? null : x)), 1800);
+  }
+
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showFlash(label);
+    } catch {
+      setError("Trình duyệt không cho sao chép. Thử bấm lại, hoặc dùng “Tải file CSV”.");
+    }
+  }
+
+  const pickedList = flat.filter((c) => picked.has(c.id));
+  const allVisiblePicked = flat.length > 0 && flat.every((c) => picked.has(c.id));
+
+  function togglePick(ids: string[], on?: boolean) {
+    setPicked((p) => {
+      const n = new Set(p);
+      const turnOn = on ?? !ids.every((id) => n.has(id));
+      for (const id of ids) {
+        if (turnOn) n.add(id);
+        else n.delete(id);
+      }
+      return n;
+    });
+  }
+
+  function copySelected() {
+    const sep = fmt === "full" ? "\n\n" : "\n";
+    copyText(pickedList.map((c) => formatComment(c, fmt)).join(sep), `Đã sao chép ${pickedList.length} bình luận ✓`);
+  }
+
+  function downloadCsv(onlyPicked = false) {
     const head = ["Người viết", "Link kênh người viết", "Bình luận", "Số ký tự", "Lượt thích", "Thời gian", "Là trả lời", "Video", "Link bình luận"];
-    const rows = flat.map((c) => [c.author, c.author_url ?? "", c.text, c.text.length, c.likes, c.published_at, c.is_reply ? "có" : "", c.video_title, commentUrl(c)]);
+    const rows = (onlyPicked ? pickedList : flat).map((c) => [c.author, c.author_url ?? "", c.text, c.text.length, c.likes, c.published_at, c.is_reply ? "có" : "", c.video_title, commentUrl(c)]);
     const csv = "﻿" + [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
     const name = `binh-luan-${(result?.channel.title ?? "kenh").replace(/[\\/:*?"<>|]+/g, " ").trim()}-${new Date().toISOString().slice(0, 10)}.csv`;
     download(name, csv, "text/csv;charset=utf-8");
   }
 
   const commentBlock = (c: YtComment, showAuthor: boolean) => (
-    <div key={c.id} className="yt-comment">
+    <div key={c.id} className={`yt-comment${picked.has(c.id) ? " picked" : ""}`}>
       <div className="row small" style={{ gap: 8 }}>
+        <input type="checkbox" checked={picked.has(c.id)} onChange={() => togglePick([c.id])} aria-label={`Chọn bình luận của ${c.author}`} />
         {showAuthor &&
           (c.author_url ? (
             <a href={c.author_url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600 }}>
@@ -219,6 +297,19 @@ export default function YtComments() {
         </a>
       </div>
       <div className="yt-text">{c.text}</div>
+      <div className="row" style={{ gap: 6 }}>
+        <button className="btn sm" onClick={() => copyText(formatComment(c, fmt), "Đã sao chép ✓")} title={`Sao chép: ${COPY_FORMATS.find((x) => x[0] === fmt)![1]}`}>
+          ⧉ Sao chép
+        </button>
+        <button className="btn sm" onClick={() => copyText(commentUrl(c), "Đã sao chép link ✓")}>
+          🔗 Link bình luận
+        </button>
+        {c.author_url && (
+          <button className="btn sm" onClick={() => copyText(`${c.author} — ${c.author_url}`, "Đã sao chép tên + link kênh ✓")}>
+            👤 Tên + link kênh
+          </button>
+        )}
+      </div>
     </div>
   );
 
@@ -341,7 +432,7 @@ export default function YtComments() {
               <button className="btn sm" disabled={!filtered.length} onClick={copyAll}>
                 {copied ? "Đã sao chép ✓" : "⧉ Sao chép tất cả"}
               </button>
-              <button className="btn sm" disabled={!filtered.length} onClick={downloadCsv}>
+              <button className="btn sm" disabled={!filtered.length} onClick={() => downloadCsv()}>
                 Tải file CSV (mở bằng Excel / Google Sheets)
               </button>
             </div>
@@ -368,6 +459,36 @@ export default function YtComments() {
             </label>
           </section>
 
+          <section className="panel row yt-pickbar" style={{ padding: 12 }}>
+            <label className="check">
+              <input type="checkbox" checked={allVisiblePicked} onChange={() => togglePick(flat.map((c) => c.id), !allVisiblePicked)} />
+              Chọn tất cả{query ? " (đang lọc)" : ""}
+            </label>
+            <span className="muted">· đã chọn {pickedList.length}</span>
+            <label className="row" style={{ gap: 6 }}>
+              <span className="small">Sao chép dạng</span>
+              <select className="select" value={fmt} onChange={(e) => changeFmt(e.target.value as CopyFmt)}>
+                {COPY_FORMATS.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button className="btn sm primary" disabled={!pickedList.length} onClick={copySelected}>
+              ⧉ Sao chép {pickedList.length || ""} bình luận đã chọn
+            </button>
+            <button className="btn sm" disabled={!pickedList.length} onClick={() => downloadCsv(true)}>
+              Tải CSV đã chọn
+            </button>
+            {pickedList.length > 0 && (
+              <button className="btn sm" onClick={() => setPicked(new Set())}>
+                Bỏ chọn
+              </button>
+            )}
+            {flash && <span className="small" style={{ color: "#6ee7a8" }}>{flash}</span>}
+          </section>
+
           {filtered.length === 0 && (
             <div className="empty">
               <b>Không có bình luận nào</b>
@@ -380,6 +501,13 @@ export default function YtComments() {
               ? groups.map((g) => (
                   <article key={g.author_url ?? g.author} className="panel yt-group">
                     <div className="row small" style={{ gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={g.comments.every((c) => picked.has(c.id))}
+                        onChange={() => togglePick(g.comments.map((c) => c.id))}
+                        aria-label={`Chọn mọi bình luận của ${g.author}`}
+                        title="Chọn mọi bình luận của người này"
+                      />
                       {g.author_url ? (
                         <a href={g.author_url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700, fontSize: 15 }}>
                           {g.author}
