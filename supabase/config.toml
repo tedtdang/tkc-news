@@ -14,3 +14,7 @@ verify_jwt = false
 
 [functions.admin-users]
 verify_jwt = true
+
+[functions.youtube]
+# Lịch tự động gọi bằng x-cron-secret; người dùng gọi bằng token (được kiểm tra trong code).
+verify_jwt = false

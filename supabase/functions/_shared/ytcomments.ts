@@ -16,6 +16,7 @@ export interface YtComment {
   video_title: string;
   author: string;
   author_url: string | null;
+  author_channel_id: string | null;
   text: string;
   likes: number;
   published_at: string;
@@ -24,6 +25,9 @@ export interface YtComment {
 
 export interface CommentsResult {
   channel: { id: string; title: string };
+  /** "channel" = quét toàn kênh; "videos" = quét N video mới nhất. */
+  mode: "channel" | "videos";
+  /** Số video đã xem (chế độ "videos") hoặc số video có bình luận mới (chế độ "channel"). */
   videos_checked: number;
   videos_no_comments: number;
   comments: YtComment[];
@@ -31,7 +35,12 @@ export interface CommentsResult {
   units_used: number;
 }
 
-export class YtError extends Error {}
+export class YtError extends Error {
+  /** Lỗi do YouTube không cho quét toàn kênh (không phải lỗi key/hạn mức): chuyển sang quét từng video. */
+  constructor(message: string, public fallback = false) {
+    super(message);
+  }
+}
 
 /** Hiểu mọi kiểu người dùng nhập: link kênh, @tên, mã UC…, link RSS của kênh, link một video của kênh. */
 export function parseChannelInput(raw: string): ChannelQuery | null {
@@ -105,9 +114,8 @@ export async function checkKey(get: Getter): Promise<void> {
 // deno-lint-ignore no-explicit-any
 type Must = (path: string, params: Record<string, string>) => Promise<any>;
 
-/** Tìm kênh và các video mới nhất của kênh (mới nhất trước). */
-async function channelAndVideos(must: Must, query: ChannelQuery, maxVideos: number) {
-  // 1. Tìm kênh.
+/** Tìm kênh. */
+async function resolveChannel(must: Must, query: ChannelQuery) {
   let chParams: Record<string, string>;
   if (query.kind === "video") {
     const v = await must("videos", { part: "snippet", id: query.value });
@@ -122,8 +130,12 @@ async function channelAndVideos(must: Must, query: ChannelQuery, maxVideos: numb
   if (!channel) throw new YtError("Không tìm thấy kênh YouTube này. Thử dán link trang kênh (dạng youtube.com/@tenkenh).");
   const uploads: string | undefined = channel.contentDetails?.relatedPlaylists?.uploads;
   if (!uploads) throw new YtError("Kênh này không có video công khai.");
+  return { channel: { id: channel.id as string, title: (channel.snippet?.title ?? channel.id) as string }, uploads };
+}
 
-  // 2. Các video mới nhất của kênh.
+/** Tìm kênh và các video mới nhất của kênh (mới nhất trước). */
+async function channelAndVideos(must: Must, query: ChannelQuery, maxVideos: number) {
+  const { channel, uploads } = await resolveChannel(must, query);
   const videos: { id: string; title: string; published_at: string | null }[] = [];
   let pageToken = "";
   while (videos.length < maxVideos) {
@@ -140,7 +152,7 @@ async function channelAndVideos(must: Must, query: ChannelQuery, maxVideos: numb
     pageToken = pl.nextPageToken ?? "";
     if (!pageToken || !(pl.items ?? []).length) break;
   }
-  return { channel: { id: channel.id as string, title: (channel.snippet?.title ?? channel.id) as string }, videos };
+  return { channel, videos };
 }
 
 function counted(get: Getter) {
@@ -187,6 +199,7 @@ export async function fetchChannelComments(
     video_title: video.title,
     author: c.snippet?.authorDisplayName ?? "(không tên)",
     author_url: c.snippet?.authorChannelUrl ?? null,
+    author_channel_id: c.snippet?.authorChannelId?.value ?? null,
     text: c.snippet?.textOriginal ?? c.snippet?.textDisplay ?? "",
     likes: Number(c.snippet?.likeCount ?? 0),
     published_at: c.snippet?.publishedAt ?? "",
@@ -244,10 +257,89 @@ export async function fetchChannelComments(
   comments.sort((a, b) => b.published_at.localeCompare(a.published_at));
   return {
     channel,
+    mode: "videos",
     videos_checked: videos.length,
     videos_no_comments: noComments,
     comments: comments.slice(0, maxComments),
     truncated,
     units_used: st.units,
   };
+}
+
+/**
+ * Quét bình luận của TOÀN KÊNH (mọi video, cũ hay mới), chỉ lấy bình luận mới hơn mốc thời gian.
+ * Dùng commentThreads với allThreadsRelatedToChannelId, xếp mới nhất trước, dừng khi gặp bình luận cũ.
+ */
+export async function fetchChannelCommentsAll(
+  get: Getter,
+  query: ChannelQuery,
+  opts: { hours: number; maxComments?: number; now?: number },
+): Promise<CommentsResult> {
+  const { st, call, must } = counted(get);
+  const { channel } = await resolveChannel(must, query);
+  const cutoff = (opts.now ?? Date.now()) - opts.hours * 3600_000;
+  const maxComments = opts.maxComments ?? 5000;
+  // deno-lint-ignore no-explicit-any
+  const raw: { c: any; videoId: string; isReply: boolean }[] = [];
+  let token = "";
+  let truncated = false;
+  for (let page = 0; page < 80; page++) {
+    const r = await call("commentThreads", {
+      part: "snippet,replies",
+      allThreadsRelatedToChannelId: channel.id,
+      order: "time",
+      maxResults: "100",
+      textFormat: "plainText",
+      ...(token ? { pageToken: token } : {}),
+    });
+    if (r.status !== 200) {
+      // deno-lint-ignore no-explicit-any
+      const reason: string = (r.body as any)?.error?.errors?.[0]?.reason ?? "";
+      const hard = /quota|keyInvalid|accessNotConfigured|API_KEY|SERVICE_DISABLED/i.test(reason) || r.status === 429;
+      throw new YtError(friendlyYtError(r.status, r.body), !hard);
+    }
+    // deno-lint-ignore no-explicit-any
+    const body = r.body as any;
+    let reachedOld = false;
+    for (const t of body.items ?? []) {
+      const top = t.snippet?.topLevelComment;
+      const videoId: string = t.snippet?.videoId ?? top?.snippet?.videoId ?? "";
+      const replies = (t.replies?.comments ?? []).filter((c: { snippet?: { publishedAt?: string } }) => Date.parse(c.snippet?.publishedAt ?? "") >= cutoff);
+      const topNew = top && Date.parse(top.snippet?.publishedAt ?? "") >= cutoff;
+      if (topNew) raw.push({ c: top, videoId, isReply: false });
+      for (const c of replies) raw.push({ c, videoId, isReply: true });
+      if (!topNew && !replies.length) reachedOld = true;
+    }
+    if (raw.length >= maxComments) {
+      truncated = true;
+      break;
+    }
+    token = body.nextPageToken ?? "";
+    if (reachedOld || !token) break;
+  }
+
+  // Tên các video có bình luận (mỗi lần hỏi 50 video, tốn 1 đơn vị).
+  const ids = [...new Set(raw.map((x) => x.videoId).filter(Boolean))];
+  const titles = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += 50) {
+    const r = await call("videos", { part: "snippet", id: ids.slice(i, i + 50).join(","), maxResults: "50" });
+    if (r.status !== 200) break;
+    // deno-lint-ignore no-explicit-any
+    for (const v of (r.body as any).items ?? []) titles.set(v.id, v.snippet?.title ?? v.id);
+  }
+
+  const comments: YtComment[] = raw.slice(0, maxComments).map(({ c, videoId, isReply }) => ({
+    id: c.id,
+    video_id: videoId,
+    video_title: titles.get(videoId) ?? videoId,
+    author: c.snippet?.authorDisplayName ?? "(không tên)",
+    author_url: c.snippet?.authorChannelUrl ?? null,
+    author_channel_id: c.snippet?.authorChannelId?.value ?? null,
+    text: c.snippet?.textOriginal ?? c.snippet?.textDisplay ?? "",
+    likes: Number(c.snippet?.likeCount ?? 0),
+    published_at: c.snippet?.publishedAt ?? "",
+    is_reply: isReply,
+  }));
+  comments.sort((a, b) => b.published_at.localeCompare(a.published_at));
+  return { channel, mode: "channel", videos_checked: ids.length, videos_no_comments: 0, comments, truncated, units_used: st.units };
 }

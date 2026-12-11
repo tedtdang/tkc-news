@@ -9,8 +9,10 @@
 //   video_transcript – lấy lời thoại của một video trong thẻ Lời thoại
 import { defaultFetcher } from "../_shared/collect.ts";
 import { extractArticleText, isSocial, isYouTube } from "../_shared/parse.ts";
-import { geminiTranscribe, isProvider, listModels, pickGeminiForVideo, runOn, SkillError, validateKeyFormat, type Provider } from "../_shared/providers.ts";
-import { getTranscript, videoIdOf } from "../_shared/youtube.ts";
+import { isProvider, listModels, runOn, SkillError, validateKeyFormat, type Provider } from "../_shared/providers.ts";
+import { ensureVideoArticle } from "../_shared/videos.ts";
+import { obtainTranscript } from "../_shared/transcript.ts";
+import { API_PART_CHARS, MAX_TOTAL_CHARS, mergeInstructions, mergeText, partHeader, splitText } from "../_shared/chunks.ts";
 import { buildPrompt, SYSTEM } from "../_shared/claude.ts";
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
 
@@ -80,32 +82,9 @@ Deno.serve(async (req) => {
    */
   // deno-lint-ignore no-explicit-any
   const loadTranscript = async (articleId: number, art: any, ctx: { provider: string; model: string }) => {
-    let transcript: string | null = art.transcript ?? null;
-    let source: string | null = art.transcript_source ?? null;
-    let error = "";
-    if (!transcript) {
-      const cap = await getTranscript(art.url, defaultFetcher).catch(() => null);
-      if (cap) {
-        transcript = cap.text;
-        source = "captions";
-        await admin.from("articles").update({ transcript, transcript_source: source }).eq("id", articleId);
-      }
-    }
-    if (!transcript) {
-      const gKey = (await getKey("google"))?.key ?? null;
-      if (gKey) {
-        try {
-          const gModel = ctx.provider === "google" ? ctx.model : pickGeminiForVideo(await listModels("google", gKey));
-          if (!gModel) throw new SkillError("Không tìm thấy mô hình Gemini phù hợp.");
-          transcript = await geminiTranscribe(gKey, gModel, art.url);
-          source = "gemini";
-          await admin.from("articles").update({ transcript, transcript_source: source }).eq("id", articleId);
-        } catch (e) {
-          error = e instanceof Error ? e.message : String(e);
-        }
-      }
-    }
-    return { transcript, source, error };
+    if (art.transcript) return { transcript: art.transcript as string, source: (art.transcript_source ?? null) as string | null, error: "" };
+    const gKey = (await getKey("google"))?.key ?? null;
+    return await obtainTranscript(admin, articleId, art, gKey, ctx.provider === "google" ? ctx.model : null);
   };
 
   /** AI xử lý xong thì bỏ bài gốc khỏi trang Tin tức (nội dung bài vẫn giữ để chạy lại từ Kết quả). */
@@ -131,19 +110,23 @@ Deno.serve(async (req) => {
     let text = "";
     let truncated = false;
     let note = "";
+    // Nội dung dài (lời thoại, tin dán) được chia phần khi chạy AI thay vì cắt bớt.
+    let splittable = false;
     if (art.body || String(art.url).startsWith("manual://")) {
       // Tin dán từ ngoài: dùng toàn văn đã dán.
       text = art.body ?? art.summary ?? "";
-      truncated = text.length > 60000;
-      if (truncated) text = text.slice(0, 60000);
+      splittable = true;
+      truncated = text.length > MAX_TOTAL_CHARS;
+      if (truncated) text = text.slice(0, MAX_TOTAL_CHARS);
     } else if (isYouTube(art.url)) {
       // Video: tóm tắt dựa trên lời thoại. Lấy phụ đề YouTube; nếu bị chặn thì nhờ Gemini nghe video.
       const t = await loadTranscript(articleId, art, ctx);
       const transcript = t.transcript;
       const tError = t.error;
       if (transcript) {
-        truncated = transcript.length > 60000;
-        text = `(Đây là lời thoại của video YouTube.)\n\n${truncated ? transcript.slice(0, 60000) : transcript}\n\nMô tả video: ${art.summary ?? ""}`;
+        splittable = true;
+        truncated = transcript.length > MAX_TOTAL_CHARS;
+        text = `(Đây là lời thoại của video YouTube.)\n\n${truncated ? transcript.slice(0, MAX_TOTAL_CHARS) : transcript}\n\nMô tả video: ${art.summary ?? ""}`;
       } else {
         text = `(Đây là video YouTube nhưng không lấy được lời thoại. Chỉ có tiêu đề và phần mô tả.)\n\n${art.summary ?? ""}`;
         note = tError
@@ -160,7 +143,7 @@ Deno.serve(async (req) => {
       } catch { /* bỏ qua, dùng mô tả */ }
       if (text.length < 200 && art.summary) text = [art.summary, text].filter(Boolean).join("\n\n");
     }
-    return { skill, art, sourceName, text, truncated, note } as const;
+    return { skill, art, sourceName, text, truncated, note, splittable } as const;
   };
 
   try {
@@ -231,7 +214,7 @@ Deno.serve(async (req) => {
           model: settings.model,
         });
         if ("error" in prep) return json({ error: prep.error }, 404);
-        const { skill, art, sourceName, text, truncated, note } = prep;
+        const { skill, art, sourceName, text, truncated, note, splittable } = prep;
 
         const base = {
           user_id: user.id,
@@ -245,14 +228,26 @@ Deno.serve(async (req) => {
           key_source: k.source,
         };
         try {
-          const r = await runOn(provider, apiKey, settings.model, skill.instructions, {
-            title: art.title,
-            url: art.url,
-            source: sourceName,
-            published: art.published_at,
-            text,
-            truncated,
-          });
+          const meta = { title: art.title, url: art.url, source: sourceName, published: art.published_at };
+          const parts = splittable ? splitText(text, API_PART_CHARS) : [text];
+          let r;
+          if (parts.length === 1) {
+            r = await runOn(provider, apiKey, settings.model, skill.instructions, { ...meta, text, truncated });
+          } else {
+            // Nội dung dài: AI làm từng phần (chạy song song), rồi gộp các kết quả lại.
+            const each = await Promise.all(
+              parts.map((p, i) => runOn(provider, apiKey, settings.model, skill.instructions, { ...meta, text: partHeader(i, parts.length) + p, truncated: false })),
+            );
+            const merged = await runOn(provider, apiKey, settings.model, mergeInstructions(skill.instructions, parts.length), {
+              ...meta,
+              text: mergeText(each.map((x) => x.output)),
+              truncated,
+            });
+            const all = [...each, merged];
+            const sum = (k: "input_tokens" | "output_tokens" | "cost_usd") =>
+              all.some((x) => x[k] == null) ? null : all.reduce((n, x) => n + Number(x[k]), 0);
+            r = { ...merged, input_tokens: sum("input_tokens"), output_tokens: sum("output_tokens"), cost_usd: sum("cost_usd") };
+          }
           const { data: row, error } = await admin.from("ai_results")
             .insert({ ...base, status: "done", output: note + r.output, model: r.model, input_tokens: r.input_tokens, output_tokens: r.output_tokens, cost_usd: r.cost_usd })
             .select().single();
@@ -275,20 +270,48 @@ Deno.serve(async (req) => {
           model: "",
         });
         if ("error" in prep) return json({ error: prep.error }, 404);
-        let text = prep.text;
         let truncated = prep.truncated;
-        if (text.length > maxChars) {
-          text = text.slice(0, maxChars).replace(/\s+\S*$/, "");
-          truncated = true;
+        let parts: string[];
+        if (prep.splittable) {
+          // AI trên máy đọc được ít chữ: chia nhiều phần, máy người dùng chạy từng phần rồi gộp.
+          parts = splitText(prep.text, maxChars);
+          if (parts.length > 12) {
+            parts = parts.slice(0, 12);
+            truncated = true;
+          }
+        } else {
+          let t = prep.text;
+          if (t.length > maxChars) {
+            t = t.slice(0, maxChars).replace(/\s+\S*$/, "");
+            truncated = true;
+          }
+          parts = [t];
         }
+        const part = Math.max(0, Math.min(parts.length - 1, Number(body.part) || 0));
+        const text = parts.length > 1 ? partHeader(part, parts.length) + parts[part] : parts[0];
         const article = { title: prep.art.title, url: prep.art.url, source: prep.sourceName, published: prep.art.published_at, text, truncated };
         return json({
           system: SYSTEM,
           prompt: buildPrompt(prep.skill.instructions, article),
-          note: prep.note,
+          note: prep.note + (truncated && parts.length > 1 ? "(Nội dung quá dài, AI trên máy chỉ đọc được 12 phần đầu.)\n\n" : ""),
           skill_name: prep.skill.name,
           title: prep.art.title,
+          part,
+          parts: parts.length,
         });
+      }
+
+      case "prepare_merge": {
+        // AI trên máy đã làm xong từng phần: chuẩn bị đề bài để gộp lại.
+        const { data: skill } = await admin.from("skills").select("id,name,instructions")
+          .eq("id", String(body.skill_id ?? "")).eq("user_id", user.id).maybeSingle();
+        if (!skill) return json({ error: "Không tìm thấy kỹ năng." }, 404);
+        const found = await findArticle(Number(body.article_id), null);
+        if (!found) return json({ error: "Không tìm thấy bài báo." }, 404);
+        const outputs: string[] = Array.isArray(body.outputs) ? body.outputs.map((o: unknown) => String(o).slice(0, 20000)).slice(0, 12) : [];
+        if (outputs.length < 2) return json({ error: "Thiếu kết quả các phần." }, 400);
+        const article = { title: found.art.title, url: found.art.url, source: found.sourceName, published: found.art.published_at, text: mergeText(outputs), truncated: false };
+        return json({ system: SYSTEM, prompt: buildPrompt(mergeInstructions(skill.instructions, outputs.length), article) });
       }
 
       case "save_local": {
@@ -323,36 +346,12 @@ Deno.serve(async (req) => {
       }
 
       case "video_add": {
-        const id = videoIdOf(String(body.url ?? ""));
-        if (!id) return json({ error: "Link này không phải video YouTube." }, 400);
-        const url = `https://www.youtube.com/watch?v=${id}`;
-        let { data: art } = await admin.from("articles").select("id,title").eq("url", url).maybeSingle();
-        if (!art) {
-          // Lấy tên video và kênh qua oEmbed (công khai, không cần key).
-          let title = url;
-          let channel: string | null = null;
-          try {
-            const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`);
-            if (r.ok) {
-              const o = await r.json();
-              title = String(o.title ?? url).slice(0, 500);
-              channel = o.author_name ? String(o.author_name).slice(0, 200) : null;
-            }
-          } catch { /* giữ link làm tiêu đề */ }
-          const ins = await admin.from("articles").upsert({
-            url,
-            host: "youtube.com",
-            title,
-            summary: channel ? `Kênh: ${channel}` : null,
-            image_url: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
-          }, { onConflict: "url" }).select("id,title").single();
-          if (ins.error) throw new Error(ins.error.message);
-          art = ins.data;
-        }
+        const art = await ensureVideoArticle(admin, String(body.url ?? ""));
+        if (!art) return json({ error: "Link này không phải video YouTube." }, 400);
         const { error } = await admin.from("video_items")
-          .upsert({ user_id: user.id, article_id: art!.id }, { onConflict: "user_id,article_id", ignoreDuplicates: true });
+          .upsert({ user_id: user.id, article_id: art.id }, { onConflict: "user_id,article_id", ignoreDuplicates: true });
         if (error) throw new Error(error.message);
-        return json({ article_id: art!.id, title: art!.title });
+        return json({ article_id: art.id, title: art.title });
       }
 
       case "video_transcript": {
@@ -363,7 +362,10 @@ Deno.serve(async (req) => {
         const found = await findArticle(articleId, null);
         if (!found) return json({ error: "Không tìm thấy video." }, 404);
         const t = await loadTranscript(articleId, found.art, { provider: "local", model: "" });
-        if (t.transcript) return json({ transcript: t.transcript, source: t.source });
+        if (t.transcript) {
+          await admin.from("video_items").update({ transcript_error: null }).eq("user_id", user.id).eq("article_id", articleId);
+          return json({ transcript: t.transcript, source: t.source });
+        }
         return json({
           error: t.error
             ? `Không lấy được lời thoại: ${t.error}`

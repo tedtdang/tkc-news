@@ -65,3 +65,44 @@ describe("fetchChannelComments", () => {
     await expect(fetchChannelComments(bad, { kind: "id", value: "UC1" }, { hours: 24, maxVideos: 5, now })).rejects.toThrow(/hạn mức/);
   });
 });
+
+describe("fetchChannelCommentsAll", () => {
+  const now = Date.parse("2026-12-11T12:00:00Z");
+  const iso = (h: number) => new Date(now - h * 3600e3).toISOString();
+  const c = (id: string, h: number, video: string) => ({
+    id,
+    snippet: { videoId: video, authorDisplayName: `U${id}`, authorChannelId: { value: `UC${id}` }, textOriginal: "x", likeCount: 0, publishedAt: iso(h) },
+  });
+  it("quét toàn kênh, dừng ở bình luận cũ, lấy tên video", async () => {
+    const { fetchChannelCommentsAll } = await import("../supabase/functions/_shared/ytcomments");
+    let pages = 0;
+    const get = async (path: string, params: Record<string, string>) => {
+      if (path === "channels") return { status: 200, body: { items: [{ id: "UC1", snippet: { title: "K" }, contentDetails: { relatedPlaylists: { uploads: "UU1" } } }] } };
+      if (path === "commentThreads") {
+        pages++;
+        expect(params.allThreadsRelatedToChannelId).toBe("UC1");
+        if (!params.pageToken) return { status: 200, body: { nextPageToken: "p2", items: [{ snippet: { videoId: "old1", topLevelComment: c("a", 1, "old1") } }] } };
+        return { status: 200, body: { nextPageToken: "p3", items: [{ snippet: { videoId: "v2", topLevelComment: c("b", 3, "v2") } }, { snippet: { videoId: "v3", topLevelComment: c("z", 99, "v3") } }] } };
+      }
+      if (path === "videos") return { status: 200, body: { items: [{ id: "old1", snippet: { title: "Video cũ năm 2019" } }, { id: "v2", snippet: { title: "Video 2" } }] } };
+      throw new Error(path);
+    };
+    const r = await fetchChannelCommentsAll(get, { kind: "id", value: "UC1" }, { hours: 24, now });
+    expect(pages).toBe(2);
+    expect(r.mode).toBe("channel");
+    expect(r.comments.map((x) => [x.id, x.video_title, x.author_channel_id])).toEqual([
+      ["a", "Video cũ năm 2019", "UCa"],
+      ["b", "Video 2", "UCb"],
+    ]);
+  });
+  it("YouTube không cho quét toàn kênh thì báo để chuyển sang quét từng video", async () => {
+    const { fetchChannelCommentsAll, YtError } = await import("../supabase/functions/_shared/ytcomments");
+    const get = async (path: string) =>
+      path === "channels"
+        ? { status: 200, body: { items: [{ id: "UC1", snippet: { title: "K" }, contentDetails: { relatedPlaylists: { uploads: "UU1" } } }] } }
+        : { status: 400, body: { error: { errors: [{ reason: "invalidParameter" }], message: "bad" } } };
+    const e = await fetchChannelCommentsAll(get, { kind: "id", value: "UC1" }, { hours: 24, now }).catch((x) => x);
+    expect(e).toBeInstanceOf(YtError);
+    expect(e.fallback).toBe(true);
+  });
+});
