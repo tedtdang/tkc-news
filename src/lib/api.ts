@@ -43,7 +43,7 @@ export interface FeedItem {
   ts: string;
 }
 
-export type ReadStatus = "all" | "unread" | "read" | "saved";
+export type ReadStatus = "all" | "saved";
 
 export interface FeedFilters {
   q: string;
@@ -124,20 +124,6 @@ export async function listFeed(f: FeedFilters, offset: number, limit: number): P
 
 export async function feedStats(f: FeedFilters): Promise<FeedStats> {
   return check(await supabase.rpc("feed_stats", feedArgs(f))) as FeedStats;
-}
-
-export async function markFilteredRead(f: FeedFilters): Promise<number> {
-  return check(await supabase.rpc("mark_filtered_read", feedArgs(f))) as number;
-}
-
-export async function setRead(item: Pick<FeedItem, "source_id" | "article_id">, read: boolean) {
-  check(
-    await supabase
-      .from("feed_items")
-      .update({ is_read: read, read_at: read ? new Date().toISOString() : null })
-      .eq("source_id", item.source_id)
-      .eq("article_id", item.article_id),
-  );
 }
 
 export async function setSaved(item: Pick<FeedItem, "source_id" | "article_id">, saved: boolean) {
@@ -400,30 +386,14 @@ export async function deleteSkill(id: string) {
   check(await supabase.from("skills").delete().eq("id", id));
 }
 
-export async function listResults(opts: { status: "all" | "unread" | "read"; skillId: string; limit: number }): Promise<AiResult[]> {
+export async function listResults(opts: { skillId: string; limit: number }): Promise<AiResult[]> {
   let q = supabase.from("ai_results").select("*").order("created_at", { ascending: false }).limit(opts.limit);
-  if (opts.status === "unread") q = q.eq("is_read", false);
-  if (opts.status === "read") q = q.eq("is_read", true);
   if (opts.skillId) q = q.eq("skill_id", opts.skillId);
   return check(await q) as AiResult[];
 }
 
-export async function unreadResultCount(): Promise<number> {
-  const { count, error } = await supabase.from("ai_results").select("id", { count: "exact", head: true }).eq("is_read", false);
-  if (error) throw new Error(error.message);
-  return count ?? 0;
-}
-
-export async function setResultsRead(ids: number[], read: boolean) {
-  if (ids.length) check(await supabase.from("ai_results").update({ is_read: read }).in("id", ids));
-}
-
 export async function deleteResults(ids: number[]) {
   if (ids.length) check(await supabase.from("ai_results").delete().in("id", ids));
-}
-
-export async function deleteReadResults(): Promise<void> {
-  check(await supabase.from("ai_results").delete().eq("is_read", true));
 }
 
 /** Các kỹ năng đã chạy cho mỗi bài (để hiện nhãn trên danh sách tin đã lưu). */

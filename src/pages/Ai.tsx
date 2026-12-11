@@ -3,7 +3,6 @@ import {
   PROVIDERS,
   aiKey,
   aiMonthUsage,
-  deleteReadResults,
   deleteResults,
   deleteSkill,
   reorderSkills,
@@ -20,9 +19,7 @@ import {
   providerName,
   saveAiSettings,
   saveSkill,
-  setResultsRead,
   setSaved,
-  setSavedMany,
   type AiKey,
   type ModelOption,
   type MonthUsage,
@@ -33,7 +30,7 @@ import {
   type Skill,
 } from "../lib/api";
 import { formatNumber, formatTime } from "../lib/format";
-import { IconCheck, IconExternal } from "../components/Icons";
+import { IconExternal } from "../components/Icons";
 import ExtLink from "../components/ExtLink";
 import AddToGroup from "../components/AddToGroup";
 import PasteTab from "./PasteTab";
@@ -116,7 +113,6 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
   const [loading, setLoading] = useState(true);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [skillId, setSkillId] = useState("");
-  const [unsaveAfter, setUnsaveAfter] = useState(true);
   const [progress, setProgress] = useState<{ done: number; total: number; failed: number } | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(null);
 
@@ -194,13 +190,13 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
     // AI trên máy chạy từng tin một (máy chỉ chạy được một mô hình mỗi lúc).
     await Promise.all(settings && isLocalEngine(settings.provider) ? [worker()] : [worker(), worker()]);
     setProgress((p) => p && { ...p, done: p.total });
-    if (unsaveAfter && succeeded.length) await setSavedMany(succeeded, false);
     notifyResultsChanged();
     setPicked(new Set());
     setNotice({
       kind: errors.length ? "err" : "ok",
       text:
-        `Xong: ${succeeded.length} tin đã xử lý.` +
+        `Xong: ${succeeded.length} tin đã xử lý (bài gốc đã được bỏ khỏi trang Tin tức, kết quả ở thẻ Kết quả).` +
+        (errors.length ? " Tin bị lỗi vẫn được giữ lại để chạy lại sau." : "") +
         (fatal ? ` Dừng lại vì: ${fatal}` : errors.length ? ` ${errors.length} tin bị lỗi: ${[...new Set(errors)].join("; ")}` : ""),
     });
     await reload();
@@ -259,10 +255,6 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
             </option>
           ))}
         </select>
-        <label className="check">
-          <input type="checkbox" checked={unsaveAfter} onChange={(e) => setUnsaveAfter(e.target.checked)} />
-          Xong thì bỏ khỏi danh sách này
-        </label>
         <button className="btn primary" disabled={!hasKey || !chosen.length || !skillId || running} onClick={run}>
           {running ? `Đang chạy ${progress!.done}/${progress!.total}…` : `Chạy kỹ năng cho ${chosen.length} tin`}
         </button>
@@ -360,7 +352,6 @@ function ResultsTab({
   keys: AiKey[];
   shared: SharedAi | null;
 }) {
-  const [status, setStatus] = useState<"unread" | "read" | "all">("unread");
   const [runSkill, setRunSkill] = useState("");
   const [running, setRunning] = useState<{ done: number; total: number } | null>(null);
   const [busyArticles, setBusyArticles] = useState<Set<number>>(new Set());
@@ -379,14 +370,14 @@ function ResultsTab({
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      setRows(await listResults({ status, skillId, limit }));
+      setRows(await listResults({ skillId, limit }));
       setError(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [status, skillId, limit]);
+  }, [skillId, limit]);
   useEffect(() => {
     reload();
   }, [reload]);
@@ -409,12 +400,6 @@ function ResultsTab({
     } catch (e) {
       setError((e as Error).message);
     }
-  }
-
-  async function toggleRead(r: AiResult) {
-    setRows((xs) => xs.map((x) => (x.id === r.id ? { ...x, is_read: !r.is_read } : x)));
-    await setResultsRead([r.id], !r.is_read).catch((e) => setError(e.message));
-    notifyResultsChanged();
   }
 
   const allPicked = rows.length > 0 && picked.size === rows.length;
@@ -473,13 +458,6 @@ function ResultsTab({
   return (
     <>
       <section className="panel row" style={{ padding: 14 }} aria-label="Bộ lọc kết quả">
-        <div className="seg" role="group" aria-label="Trạng thái">
-          {(["unread", "read", "all"] as const).map((s) => (
-            <button key={s} aria-pressed={status === s} onClick={() => setStatus(s)}>
-              {s === "unread" ? "Chưa đọc" : s === "read" ? "Đã đọc" : "Tất cả"}
-            </button>
-          ))}
-        </div>
         <select className="select" aria-label="Lọc theo kỹ năng" value={skillId} onChange={(e) => setSkillId(e.target.value)}>
           <option value="">Mọi kỹ năng</option>
           {skills.map((s) => (
@@ -524,18 +502,12 @@ function ResultsTab({
             onDone={(r) => (r.ok ? setInfo(r.text) : setError(r.text))}
           />
         )}
-        <button className="btn sm" disabled={!picked.size} onClick={() => act(() => setResultsRead([...picked], true))}>
-          ✓ Đánh dấu đã đọc
-        </button>
         <button
           className="btn sm danger"
           disabled={!picked.size}
           onClick={() => confirm(`Xóa ${picked.size} kết quả đã chọn?`) && act(() => deleteResults([...picked]))}
         >
           Xóa tin đã chọn
-        </button>
-        <button className="btn sm danger" onClick={() => confirm("Xóa tất cả kết quả đã đọc?") && act(deleteReadResults)}>
-          Xóa hết tin đã đọc
         </button>
       </section>
 
@@ -554,7 +526,7 @@ function ResultsTab({
 
       {!loading && rows.length === 0 && (
         <div className="empty">
-          <b>{status === "unread" ? "Không còn kết quả chưa đọc" : "Chưa có kết quả nào"}</b>
+          <b>Chưa có kết quả nào</b>
           Vào <a href="#/ai/saved">Tin đã lưu</a>, chọn tin và chạy một kỹ năng.
         </div>
       )}
@@ -565,7 +537,7 @@ function ResultsTab({
             {day} <span className="muted">· {list.length} tin</span>
           </h2>
           {list.map((r) => (
-            <article key={r.id} className={`result${r.is_read ? " read" : ""}`}>
+            <article key={r.id} className="result">
               <input
                 type="checkbox"
                 checked={picked.has(r.id)}
@@ -581,7 +553,6 @@ function ResultsTab({
               />
               <div className="list-main">
                 <div className="row small" style={{ gap: 8 }}>
-                  {!r.is_read && <span className="dot-unread" aria-label="Chưa đọc" />}
                   <span style={{ color: "var(--link)", fontWeight: 600 }}>{r.source_name}</span>
                   <span className="muted">{formatTime(r.created_at)}</span>
                   <span className={`tag ${r.status === "done" ? "green" : "err"}`}>{r.skill_name}</span>
@@ -609,14 +580,6 @@ function ResultsTab({
                     {busyArticles.has(r.article_id) ? "Đang chạy…" : "✨ Chạy AI"}
                   </button>
                 )}
-                <button
-                  className={`btn icon${r.is_read ? " on" : ""}`}
-                  aria-label={r.is_read ? "Đánh dấu chưa đọc" : "Đánh dấu đã đọc"}
-                  title={r.is_read ? "Đánh dấu chưa đọc" : "Đánh dấu đã đọc"}
-                  onClick={() => toggleRead(r)}
-                >
-                  <IconCheck />
-                </button>
                 <ExtLink hideIfManual className="btn icon" href={r.url} aria-label="Mở bài gốc" title="Mở bài gốc">
                   <IconExternal />
                 </ExtLink>

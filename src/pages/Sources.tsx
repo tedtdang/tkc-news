@@ -334,7 +334,6 @@ export default function Sources() {
                 <th>TÊN KÊNH / LINK</th>
                 <th>CHỦ ĐỀ</th>
                 <th className="num">TIN 24H</th>
-                <th className="num">CHƯA ĐỌC</th>
                 <th className="num">TỔNG</th>
                 <th>CÁCH LẤY TIN</th>
                 <th>LẦN QUÉT CUỐI</th>
@@ -372,9 +371,6 @@ export default function Sources() {
                     </td>
                     <td className="num" style={{ fontSize: 17, fontWeight: 700 }}>
                       {formatNumber(Number(st?.last_24h ?? 0))}
-                    </td>
-                    <td className="num" style={{ color: "#7cc0ff", fontWeight: 600 }}>
-                      {formatNumber(Number(st?.unread ?? 0))}
                     </td>
                     <td className="num">{formatNumber(Number(st?.total ?? 0))}</td>
                     <td className="muted">{s.url.startsWith("manual://") ? "Dán tay" : methodLabel(s.last_scan_at ? s.method : null)}</td>

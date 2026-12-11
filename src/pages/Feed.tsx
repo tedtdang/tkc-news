@@ -4,9 +4,7 @@ import {
   feedStats,
   listFeed,
   listSources,
-  markFilteredRead,
   scan,
-  setRead,
   setSaved,
   setSavedMany,
   groupNamesByArticle,
@@ -151,17 +149,6 @@ export default function Feed() {
     }
   }
 
-  async function toggleRead(it: FeedItem, read = !it.is_read) {
-    setItems((xs) => xs.map((x) => (x === it ? { ...x, is_read: read } : x)));
-    try {
-      await setRead(it, read);
-      refreshStats();
-    } catch (e) {
-      setItems((xs) => xs.map((x) => (x.article_id === it.article_id && x.source_id === it.source_id ? it : x)));
-      setNotice({ kind: "err", text: (e as Error).message });
-    }
-  }
-
   async function toggleSaved(it: FeedItem) {
     const saved = !it.saved;
     setItems((xs) => xs.map((x) => (x === it ? { ...x, saved } : x)));
@@ -183,18 +170,6 @@ export default function Feed() {
       setPicked(new Set());
       refreshStats();
       setNotice({ kind: "ok", text: `Đã chuyển ${chosen.length} tin sang Xử lý AI.` });
-    } catch (e) {
-      setNotice({ kind: "err", text: (e as Error).message });
-    }
-  }
-
-  async function markAllRead() {
-    if (!stats?.unread) return;
-    if (!confirm(`Đánh dấu đã đọc ${formatNumber(stats.unread)} tin đang hiển thị?`)) return;
-    try {
-      const n = await markFilteredRead(filters);
-      setNotice({ kind: "ok", text: `Đã đánh dấu đọc ${formatNumber(n)} tin.` });
-      await load(filters);
     } catch (e) {
       setNotice({ kind: "err", text: (e as Error).message });
     }
@@ -232,14 +207,10 @@ export default function Feed() {
             <span>tin</span>
           </div>
           <div className="minis">
-            <button className="mini" style={{ border: 0, textAlign: "left", cursor: "pointer" }} onClick={() => set("status", "unread")}>
-              <b style={{ color: "#7cc0ff" }}>{stats ? formatNumber(stats.unread) : "…"}</b>
-              <span>Chưa đọc</span>
+            <button className="mini" style={{ border: 0, textAlign: "left", cursor: "pointer" }} onClick={() => set("status", "all")}>
+              <b style={{ color: "#7cc0ff" }}>{stats ? formatNumber(stats.total - stats.saved) : "…"}</b>
+              <span>Chưa lưu</span>
             </button>
-            <div className="mini">
-              <b style={{ color: "#6ee7a8" }}>{stats ? formatNumber(stats.total - stats.unread) : "…"}</b>
-              <span>Đã đọc</span>
-            </div>
             <button className="mini" style={{ border: 0, textAlign: "left", cursor: "pointer" }} onClick={() => set("status", "saved")}>
               <b style={{ color: "var(--orange)" }}>{stats ? formatNumber(stats.saved) : "…"}</b>
               <span>Đã lưu</span>
@@ -266,7 +237,7 @@ export default function Feed() {
                   <span className="fill" style={{ width: `${Math.max(2, (s.total / maxBar) * 100)}%` }} />
                 </span>
                 <span className="num">
-                  <b>{formatNumber(s.total)}</b> <span className="muted">· {formatNumber(s.unread)} chưa đọc</span>
+                  <b>{formatNumber(s.total)}</b>
                 </span>
               </button>
             ))}
@@ -281,9 +252,7 @@ export default function Feed() {
           <input placeholder="Tìm từ khóa trong tiêu đề, mô tả, link…" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
         <select className="select" aria-label="Trạng thái" value={filters.status} onChange={(e) => set("status", e.target.value as FeedFilters["status"])}>
-          <option value="all">Mọi trạng thái</option>
-          <option value="unread">Chưa đọc</option>
-          <option value="read">Đã đọc</option>
+          <option value="all">Mọi tin</option>
           <option value="saved">Đã lưu</option>
         </select>
         <select className="select" aria-label="Chủ đề" value={filters.topic} onChange={(e) => set("topic", e.target.value)}>
@@ -367,9 +336,7 @@ export default function Feed() {
               Mở Xử lý AI →
             </a>
           )}
-          <button className="btn" onClick={markAllRead} disabled={!stats?.unread}>
-            Đánh dấu tất cả đã đọc
-          </button>
+          <span className="muted small">Tin chưa lưu tự xóa sau 15 ngày</span>
         </div>
       </div>
 
@@ -391,7 +358,7 @@ export default function Feed() {
 
       <section className="cards" aria-label="Danh sách tin" aria-busy={loading}>
         {items.map((it) => (
-          <article key={`${it.source_id}-${it.article_id}`} className={`card${it.is_read ? " read" : ""}`}>
+          <article key={`${it.source_id}-${it.article_id}`} className="card">
             <div className="card-head">
               <input
                 type="checkbox"
@@ -411,7 +378,6 @@ export default function Feed() {
               <time dateTime={it.ts}>{formatTime(it.ts)}</time>
             </div>
             <div className="tags">
-              {!it.is_read && <span className="tag new">MỚI</span>}
               {it.topic && <span className="tag topic">{it.topic}</span>}
               {it.category && it.category !== it.topic && (
                 <button className="tag cat" onClick={() => set("category", it.category!)} title="Lọc theo chuyên mục này">
@@ -425,21 +391,19 @@ export default function Feed() {
               ))}
             </div>
             {isYouTubeUrl(it.url) && it.image_url && (
-              <a className="video-thumb" href={it.url} target="_blank" rel="noopener noreferrer" onClick={() => !it.is_read && toggleRead(it, true)} aria-label={`Xem video: ${it.title}`}>
+              <a className="video-thumb" href={it.url} target="_blank" rel="noopener noreferrer" aria-label={`Xem video: ${it.title}`}>
                 <img src={it.image_url} alt="" loading="lazy" />
                 <span className="play" aria-hidden="true">▶</span>
               </a>
             )}
             <h3 className="card-title">
-              <ExtLink href={it.url} onClick={() => !it.is_read && toggleRead(it, true)}>
+              <ExtLink href={it.url}>
                 {it.title}
               </ExtLink>
             </h3>
             {it.summary && <p className="card-sum">{it.summary}</p>}
             <div className="card-foot">
-              <button className="state" onClick={() => toggleRead(it)} title="Bấm để đổi trạng thái">
-                {it.is_read ? "Đã đọc ✓" : "Chưa đọc"}
-              </button>
+              <span style={{ flex: 1 }} />
               <button
                 className={`btn icon${it.saved ? " on" : ""}`}
                 aria-label={it.saved ? "Bỏ lưu" : "Lưu để xử lý AI"}
@@ -449,7 +413,7 @@ export default function Feed() {
               >
                 <IconBookmark />
               </button>
-              <ExtLink hideIfManual className="btn sm primary" href={it.url} onClick={() => !it.is_read && toggleRead(it, true)}>
+              <ExtLink hideIfManual className="btn sm primary" href={it.url}>
                 Bài gốc <IconExternal />
               </ExtLink>
             </div>

@@ -42,6 +42,36 @@ Deno.serve(async (req) => {
     return null;
   };
 
+  /**
+   * Tìm bài của người dùng. Bài gốc bị bỏ khỏi trang Tin tức sau khi AI xử lý xong,
+   * nên nếu không còn trong danh sách tin thì tìm qua Kết quả hoặc Nhóm tin của chính người đó.
+   */
+  const findArticle = async (articleId: number, sourceId: string | null) => {
+    const cols = "title,url,summary,body,published_at,transcript,transcript_source";
+    let itemQuery = admin.from("feed_items")
+      .select(`article_id, sources(name), articles(${cols})`)
+      .eq("user_id", user.id).eq("article_id", articleId);
+    if (sourceId) itemQuery = itemQuery.eq("source_id", sourceId);
+    const { data: item } = await itemQuery.limit(1).maybeSingle();
+    // deno-lint-ignore no-explicit-any
+    if ((item as any)?.articles) return { art: (item as any).articles, sourceName: ((item as any).sources?.name ?? null) as string | null };
+
+    const { data: res } = await admin.from("ai_results").select("source_name")
+      .eq("user_id", user.id).eq("article_id", articleId).limit(1).maybeSingle();
+    const { data: grp } = res ? { data: null } : await admin.from("news_group_items").select("source_name")
+      .eq("user_id", user.id).eq("article_id", articleId).limit(1).maybeSingle();
+    const owned = res ?? grp;
+    if (!owned) return null;
+    const { data: art } = await admin.from("articles").select(cols).eq("id", articleId).maybeSingle();
+    if (!art) return null;
+    return { art, sourceName: (owned.source_name ?? null) as string | null };
+  };
+
+  /** AI xử lý xong thì bỏ bài gốc khỏi trang Tin tức (nội dung bài vẫn giữ để chạy lại từ Kết quả). */
+  const removeOriginal = async (articleId: number) => {
+    await admin.from("feed_items").delete().eq("user_id", user.id).eq("article_id", articleId);
+  };
+
   /** Lấy kỹ năng và nội dung bài (toàn văn, lời thoại video, tin dán…) để đưa cho AI. */
   const prepareItem = async (
     articleId: number,
@@ -53,17 +83,9 @@ Deno.serve(async (req) => {
       .eq("id", skillId).eq("user_id", user.id).maybeSingle();
     if (!skill) return { error: "Không tìm thấy kỹ năng." } as const;
 
-    // Tìm bài trong danh sách của người dùng. Chạy lại từ thẻ Kết quả thì chỉ có mã bài (không có kênh).
-    let itemQuery = admin.from("feed_items")
-      .select("article_id, sources(name), articles(title,url,summary,body,published_at,transcript,transcript_source)")
-      .eq("user_id", user.id).eq("article_id", articleId);
-    if (sourceId) itemQuery = itemQuery.eq("source_id", sourceId);
-    const { data: item } = await itemQuery.limit(1).maybeSingle();
-    // deno-lint-ignore no-explicit-any
-    const art = (item as any)?.articles;
-    if (!item || !art) return { error: "Không tìm thấy bài báo." } as const;
-    // deno-lint-ignore no-explicit-any
-    const sourceName: string | null = (item as any).sources?.name ?? null;
+    const found = await findArticle(articleId, sourceId);
+    if (!found) return { error: "Không tìm thấy bài báo." } as const;
+    const { art, sourceName } = found;
 
     let text = "";
     let truncated = false;
@@ -213,6 +235,7 @@ Deno.serve(async (req) => {
             .insert({ ...base, status: "done", output: note + r.output, model: r.model, input_tokens: r.input_tokens, output_tokens: r.output_tokens, cost_usd: r.cost_usd })
             .select().single();
           if (error) throw new Error(error.message);
+          await removeOriginal(Number(body.article_id));
           return json({ result: row });
         } catch (e) {
           const msg = e instanceof SkillError ? e.message : `Lỗi: ${e instanceof Error ? e.message : String(e)}`;
@@ -250,18 +273,14 @@ Deno.serve(async (req) => {
         const engine = body.engine === "ollama" ? "ollama" : "webllm";
         const prep0 = await admin.from("skills").select("id,name").eq("id", String(body.skill_id ?? "")).eq("user_id", user.id).maybeSingle();
         if (!prep0.data) return json({ error: "Không tìm thấy kỹ năng." }, 404);
-        const { data: item } = await admin.from("feed_items")
-          .select("article_id, sources(name), articles(title,url)")
-          .eq("user_id", user.id).eq("article_id", Number(body.article_id)).limit(1).maybeSingle();
-        // deno-lint-ignore no-explicit-any
-        const art = (item as any)?.articles;
-        if (!item || !art) return json({ error: "Không tìm thấy bài báo." }, 404);
+        const found = await findArticle(Number(body.article_id), null);
+        if (!found) return json({ error: "Không tìm thấy bài báo." }, 404);
+        const art = found.art;
         const ok = typeof body.output === "string" && body.output.trim().length > 0;
         const { data: row, error } = await admin.from("ai_results").insert({
           user_id: user.id,
           article_id: Number(body.article_id),
-          // deno-lint-ignore no-explicit-any
-          source_name: (item as any).sources?.name ?? null,
+          source_name: found.sourceName,
           title: art.title,
           url: art.url,
           skill_id: prep0.data.id,
@@ -277,6 +296,7 @@ Deno.serve(async (req) => {
           cost_usd: 0,
         }).select().single();
         if (error) throw new Error(error.message);
+        if (ok) await removeOriginal(Number(body.article_id));
         return json({ result: row });
       }
 

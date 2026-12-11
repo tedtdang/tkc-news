@@ -68,7 +68,7 @@ export default function CopySources({ onCopied, onClose }: { onCopied: (newIds: 
         </button>
       </div>
       <p className="muted small" style={{ margin: 0 }}>
-        Chỉ copy danh sách kênh (trang báo, chuyên mục, kênh YouTube…). Tin, trạng thái đã đọc, kết quả AI và nhóm tin của người khác không bị copy.
+        Chỉ copy danh sách kênh (trang báo, chuyên mục, kênh YouTube…). Tin, kết quả AI và nhóm tin của người khác không bị copy.
       </p>
       {error && <div className="notice err">{error}</div>}
       {!rows && !error && <div className="muted">Đang tải…</div>}

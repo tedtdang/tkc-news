@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { isConfigured, supabase } from "./lib/supabase";
-import { myProfile, unreadResultCount } from "./lib/api";
+import { myProfile } from "./lib/api";
 import Login from "./pages/Login";
 import Feed from "./pages/Feed";
 import Sources from "./pages/Sources";
@@ -28,7 +28,6 @@ export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
   const [route, setRoute] = useState<Route>(readRoute);
-  const [unreadResults, setUnreadResults] = useState(0);
 
   useEffect(() => {
     const onHash = () => setRoute(readRoute());
@@ -51,10 +50,6 @@ export default function App() {
     myProfile()
       .then((p) => setMe(p ?? { email: session.user.email ?? "", is_admin: false }))
       .catch(() => setMe({ email: session.user.email ?? "", is_admin: false }));
-    const refresh = () => unreadResultCount().then(setUnreadResults).catch(() => {});
-    refresh();
-    window.addEventListener("tkc:results-changed", refresh);
-    return () => window.removeEventListener("tkc:results-changed", refresh);
   }, [session]);
 
   if (!isConfigured) {
@@ -73,10 +68,9 @@ export default function App() {
   if (session === undefined) return null;
   if (!session) return <Login />;
 
-  const link = (page: Route["page"], href: string, label: string, badge?: number) => (
+  const link = (page: Route["page"], href: string, label: string) => (
     <a href={href} aria-current={route.page === page ? "page" : undefined}>
       {label}
-      {!!badge && <span className="badge-count" aria-label={`${badge} kết quả chưa đọc`}>{badge}</span>}
     </a>
   );
 
@@ -88,7 +82,7 @@ export default function App() {
           <nav className="nav" aria-label="Trang">
             {link("feed", "#/", "Tin tức")}
             {link("sources", "#/sources", "Kênh nguồn")}
-            {link("ai", "#/ai/saved", "Xử lý AI", unreadResults)}
+            {link("ai", "#/ai/saved", "Xử lý AI")}
             {link("groups", "#/groups", "Nhóm tin")}
             {link("settings", "#/settings", "Cài đặt")}
           </nav>
