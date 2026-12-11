@@ -2,15 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import {
   channelComments,
   deleteYoutubeKey,
+  listSavedChannels,
   listSources,
+  saveChannel,
   setYoutubeKey,
   youtubeKeyLast4,
+  type SavedChannel,
   type Source,
   type YtComment,
   type YtCommentsResult,
 } from "../lib/api";
 import { formatTime } from "../lib/format";
 import { IconSearch } from "../components/Icons";
+import { saveToDrive } from "../lib/gdrive";
 
 const PREFS_KEY = "tkc.ytcomments";
 const HOURS = [
@@ -42,13 +46,15 @@ interface Prefs {
   channel: string;
   hours: number;
   maxVideos: number;
+  /** channel = quét toàn kênh (mọi video); videos = chỉ N video mới nhất */
+  mode: "channel" | "videos";
 }
 
 function loadPrefs(): Prefs {
   try {
-    return { channel: "", hours: 24, maxVideos: 20, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
+    return { channel: "", hours: 24, maxVideos: 20, mode: "channel", ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
   } catch {
-    return { channel: "", hours: 24, maxVideos: 20 };
+    return { channel: "", hours: 24, maxVideos: 20, mode: "channel" };
   }
 }
 
@@ -130,6 +136,13 @@ export default function YtComments() {
   const [editingKey, setEditingKey] = useState(false);
   const [keyBusy, setKeyBusy] = useState(false);
   const [ytSources, setYtSources] = useState<Source[]>([]);
+  const [saved, setSaved] = useState<SavedChannel[]>([]);
+  const [minLen, setMinLen] = useState(0);
+  const [hideReplies, setHideReplies] = useState(false);
+  const [hideOwner, setHideOwner] = useState(true);
+  const [videoFilter, setVideoFilter] = useState("");
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveLink, setDriveLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<YtCommentsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -155,7 +168,27 @@ export default function YtComments() {
     listSources()
       .then((s) => setYtSources(s.filter((x) => /youtube\.com|youtu\.be/i.test(x.url))))
       .catch(() => {});
+    listSavedChannels().then(setSaved).catch(() => {});
   }, []);
+
+  /** Tên kênh trong danh sách đã lưu hoặc Kênh nguồn → link kênh. */
+  const channelUrl = (v: string) => saved.find((c) => c.name === v)?.url ?? ytSources.find((s) => s.name === v)?.url ?? v;
+  const isSaved = (v: string) => saved.some((c) => c.name === v || c.url === v.trim());
+
+  async function saveCurrentChannel() {
+    const v = prefs.channel.trim();
+    if (!v) return;
+    try {
+      const url = channelUrl(v);
+      const name = result && (url === v || ytSources.some((s) => s.name === v)) ? result.channel.title : v;
+      await saveChannel(name, url, 1);
+      setSaved(await listSavedChannels());
+      update({ channel: name });
+      setFlash("Đã lưu kênh ✓ (dùng chung với mục Lời thoại)");
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   function update(p: Partial<Prefs>) {
     const n = { ...prefs, ...p };
@@ -194,10 +227,11 @@ export default function YtComments() {
     setBusy(true);
     setError(null);
     try {
-      // Chọn kênh từ danh sách Kênh nguồn thì dùng link của kênh đó.
-      const src = ytSources.find((s) => s.name === ch);
-      setResult(await channelComments(src?.url ?? ch, prefs.hours, prefs.maxVideos));
+      // Chọn kênh từ danh sách đã lưu / Kênh nguồn thì dùng link của kênh đó.
+      setResult(await channelComments(channelUrl(ch), prefs.hours, prefs.maxVideos, prefs.mode));
       setPicked(new Set());
+      setVideoFilter("");
+      setDriveLink(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -208,8 +242,27 @@ export default function YtComments() {
   const filtered = useMemo(() => {
     if (!result) return [];
     const q = query.trim().toLowerCase();
-    return q ? result.comments.filter((c) => c.text.toLowerCase().includes(q) || c.author.toLowerCase().includes(q)) : result.comments;
-  }, [result, query]);
+    return result.comments.filter(
+      (c) =>
+        (!q || c.text.toLowerCase().includes(q) || c.author.toLowerCase().includes(q)) &&
+        c.text.length >= minLen &&
+        (!hideReplies || !c.is_reply) &&
+        (!hideOwner || !c.author_channel_id || c.author_channel_id !== result.channel.id) &&
+        (!videoFilter || c.video_id === videoFilter),
+    );
+  }, [result, query, minLen, hideReplies, hideOwner, videoFilter]);
+
+  const videoOptions = useMemo(() => {
+    if (!result) return [];
+    const m = new Map<string, { title: string; n: number }>();
+    for (const c of result.comments) {
+      const v = m.get(c.video_id) ?? { title: c.video_title, n: 0 };
+      v.n++;
+      m.set(c.video_id, v);
+    }
+    return [...m.entries()].sort((a, b) => b[1].n - a[1].n);
+  }, [result]);
+  const ownerCount = result ? result.comments.filter((c) => c.author_channel_id === result.channel.id).length : 0;
 
   const sortComments = useMemo(
     () => (list: YtComment[]) =>
@@ -300,7 +353,7 @@ export default function YtComments() {
     copyText(pickedList.map((c) => formatComment(c, fields)).join(sep), `Đã sao chép ${pickedList.length} bình luận ✓`);
   }
 
-  function downloadCsv(onlyPicked = false) {
+  function buildCsv(onlyPicked: boolean): string {
     let head: string[];
     let rows: (string | number)[][];
     if (onlyPicked) {
@@ -312,9 +365,32 @@ export default function YtComments() {
       head = ["Người viết", "Link kênh người viết", "Bình luận", "Số ký tự", "Lượt thích", "Thời gian", "Là trả lời", "Video", "Link bình luận"];
       rows = flat.map((c) => [c.author, c.author_url ?? "", c.text, c.text.length, c.likes, c.published_at, c.is_reply ? "có" : "", c.video_title, commentUrl(c)]);
     }
-    const csv = "﻿" + [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
-    const name = `binh-luan-${(result?.channel.title ?? "kenh").replace(/[\\/:*?"<>|]+/g, " ").trim()}-${new Date().toISOString().slice(0, 10)}.csv`;
-    download(name, csv, "text/csv;charset=utf-8");
+    return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
+  }
+
+  const fileBase = () =>
+    `Bình luận ${(result?.channel.title ?? "kênh").replace(/[\\/:*?"<>|]+/g, " ").trim()} ${new Date().toLocaleString("sv-SE").slice(0, 16).replace("T", " ")}`;
+
+  function downloadCsv(onlyPicked = false) {
+    download(`${fileBase()}.csv`, "﻿" + buildCsv(onlyPicked), "text/csv;charset=utf-8");
+  }
+
+  async function toDrive(onlyPicked: boolean) {
+    setDriveBusy(true);
+    setError(null);
+    try {
+      const link = await saveToDrive({
+        folder: "Bình luận YouTube",
+        name: `${fileBase()}${onlyPicked ? " (đã chọn)" : ""}`,
+        content: buildCsv(onlyPicked),
+        as: "sheet",
+      });
+      setDriveLink(link);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDriveBusy(false);
+    }
   }
 
   const commentBlock = (c: YtComment, showAuthor: boolean) => (
@@ -423,11 +499,25 @@ export default function YtComments() {
               onKeyDown={(e) => e.key === "Enter" && !busy && keyLast4 && fetchComments()}
             />
             <datalist id="yt-channels">
-              {ytSources.map((s) => (
-                <option key={s.id} value={s.name} />
+              {saved.map((c) => (
+                <option key={c.id} value={c.name}>
+                  Kênh đã lưu
+                </option>
               ))}
+              {ytSources
+                .filter((s) => !saved.some((c) => c.name === s.name))
+                .map((s) => (
+                  <option key={s.id} value={s.name}>
+                    Kênh nguồn
+                  </option>
+                ))}
             </datalist>
           </label>
+          {prefs.channel.trim() && !isSaved(prefs.channel) && (
+            <button className="btn" onClick={saveCurrentChannel} title="Lưu kênh để lần sau chọn nhanh (dùng chung với mục Lời thoại)">
+              ☆ Lưu kênh
+            </button>
+          )}
           <label className="field">
             Bình luận trong
             <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
@@ -468,11 +558,16 @@ export default function YtComments() {
             </div>
           </label>
           <label className="field">
-            Xem ở
-            <select className="select" value={prefs.maxVideos} onChange={(e) => update({ maxVideos: Number(e.target.value) })}>
+            Quét ở
+            <select
+              className="select"
+              value={prefs.mode === "channel" ? "channel" : prefs.maxVideos}
+              onChange={(e) => (e.target.value === "channel" ? update({ mode: "channel" }) : update({ mode: "videos", maxVideos: Number(e.target.value) }))}
+            >
+              <option value="channel">Toàn kênh (mọi video)</option>
               {[10, 20, 50].map((n) => (
                 <option key={n} value={n}>
-                  {n} video mới nhất
+                  Chỉ {n} video mới nhất
                 </option>
               ))}
             </select>
@@ -481,7 +576,9 @@ export default function YtComments() {
             {busy ? "Đang lấy…" : "Lấy bình luận"}
           </button>
         </div>
-        {ytSources.length > 0 && <span className="muted small">Gõ hoặc chọn tên kênh YouTube đã có trong Kênh nguồn.</span>}
+        <span className="muted small">
+          Gõ hoặc chọn kênh đã lưu (dùng chung với mục Lời thoại) hoặc kênh YouTube trong Kênh nguồn. “Toàn kênh” lấy mọi bình luận mới trong khoảng thời gian đã chọn, kể cả bình luận ở video cũ.
+        </span>
       </section>
 
       {error && <div className="notice err">{error}</div>}
@@ -494,11 +591,15 @@ export default function YtComments() {
               <span className="muted">
                 {" "}
                 · {result.comments.length.toLocaleString("vi-VN")} bình luận · {new Set(result.comments.map((c) => c.author_url ?? c.author)).size.toLocaleString("vi-VN")} người viết · xem {result.videos_checked} video
-                {result.videos_no_comments ? ` (${result.videos_no_comments} video tắt bình luận)` : ""} · tốn {result.units_used} đơn vị
+                {result.mode === "channel" ? " có bình luận mới" : result.videos_no_comments ? ` (${result.videos_no_comments} video tắt bình luận)` : ""} · tốn {result.units_used} đơn vị
               </span>
               {result.truncated && <div className="small" style={{ color: "var(--orange)" }}>Quá nhiều bình luận, chỉ lấy 5.000 bình luận mới nhất. Thử rút ngắn thời gian.</div>}
+              {result.note && <div className="small" style={{ color: "var(--orange)" }}>{result.note}</div>}
             </div>
             <div className="row" style={{ gap: 6 }}>
+              <button className="btn sm green" disabled={!filtered.length || driveBusy} onClick={() => toDrive(false)} title="Lưu các bình luận đang hiện thành một file Google Sheets trong thư mục TKC News / Bình luận YouTube">
+                {driveBusy ? "Đang lưu…" : "Lưu lên Google Drive"}
+              </button>
               <button className="btn sm" disabled={!filtered.length} onClick={copyAll}>
                 {copied ? "Đã sao chép ✓" : "⧉ Sao chép tất cả"}
               </button>
@@ -527,7 +628,57 @@ export default function YtComments() {
               <span className="sr-only">Tìm trong bình luận</span>
               <input placeholder="Tìm trong bình luận hoặc tên người viết…" value={query} onChange={(e) => setQuery(e.target.value)} />
             </label>
+            <div className="yt-fields">
+              <label className="row small" style={{ gap: 6 }}>
+                Dài tối thiểu
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step={10}
+                  style={{ width: 80, minHeight: 34 }}
+                  value={minLen}
+                  onChange={(e) => e.target.value !== "" && setMinLen(Math.max(0, Math.round(Number(e.target.value)) || 0))}
+                />
+                ký tự
+              </label>
+              <label className="check small">
+                <input type="checkbox" checked={hideReplies} onChange={(e) => setHideReplies(e.target.checked)} />
+                Ẩn câu trả lời
+              </label>
+              <label className="check small">
+                <input type="checkbox" checked={hideOwner} onChange={(e) => setHideOwner(e.target.checked)} />
+                Ẩn bình luận của chủ kênh{ownerCount ? ` (${ownerCount})` : ""}
+              </label>
+              {videoOptions.length > 1 && (
+                <select className="select" style={{ minHeight: 34, maxWidth: 360 }} aria-label="Lọc theo video" value={videoFilter} onChange={(e) => setVideoFilter(e.target.value)}>
+                  <option value="">Mọi video ({videoOptions.length})</option>
+                  {videoOptions.map(([id, v]) => (
+                    <option key={id} value={id}>
+                      {v.title.length > 70 ? v.title.slice(0, 67) + "…" : v.title} ({v.n})
+                    </option>
+                  ))}
+                </select>
+              )}
+              {filtered.length !== result.comments.length && (
+                <span className="muted small">
+                  Đang hiện {filtered.length.toLocaleString("vi-VN")}/{result.comments.length.toLocaleString("vi-VN")} bình luận
+                </span>
+              )}
+            </div>
           </section>
+
+          {driveLink && (
+            <div className="notice ok" role="status">
+              <span style={{ flex: 1 }}>Đã lưu lên Google Drive (thư mục TKC News / Bình luận YouTube).</span>
+              <a className="btn sm" href={driveLink} target="_blank" rel="noopener noreferrer">
+                Mở file
+              </a>
+              <button className="btn sm" onClick={() => setDriveLink(null)}>
+                Đóng
+              </button>
+            </div>
+          )}
 
           <section className="panel row yt-pickbar" style={{ padding: 12 }}>
             <label className="check">
@@ -549,6 +700,9 @@ export default function YtComments() {
             </button>
             <button className="btn sm" disabled={!pickedList.length || !fields.length} onClick={() => downloadCsv(true)}>
               Tải CSV đã chọn
+            </button>
+            <button className="btn sm" disabled={!pickedList.length || !fields.length || driveBusy} onClick={() => toDrive(true)}>
+              Lưu phần đã chọn lên Drive
             </button>
             {pickedList.length > 0 && (
               <button className="btn sm" onClick={() => setPicked(new Set())}>

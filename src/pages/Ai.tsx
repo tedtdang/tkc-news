@@ -48,8 +48,13 @@ export async function localNotReady(settings: AiSettings | null): Promise<string
 export type AiTab = "saved" | "results" | "skills" | "key" | "paste";
 
 /** Chạy kỹ năng bằng hãng AI qua API, hoặc bằng AI trên máy nếu người dùng chọn vậy. */
-export function runAny(settings: AiSettings | null, skillId: string, item: { source_id?: string | null; article_id: number }) {
-  if (settings && isLocalEngine(settings.provider)) return runLocalSkill(settings.provider, settings.model, skillId, item);
+export function runAny(
+  settings: AiSettings | null,
+  skillId: string,
+  item: { source_id?: string | null; article_id: number },
+  onProgress?: (text: string) => void,
+) {
+  if (settings && isLocalEngine(settings.provider)) return runLocalSkill(settings.provider, settings.model, skillId, item, onProgress);
   return runSkillOn(skillId, item);
 }
 

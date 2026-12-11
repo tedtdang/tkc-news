@@ -54,6 +54,8 @@ export default function Videos() {
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [pasting, setPasting] = useState<{ id: number; text: string } | null>(null);
   const [notice, setNotice] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(null);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [batch, setBatch] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -163,25 +165,76 @@ export default function Videos() {
     setNotice({ kind: errors.length || failed ? "err" : "ok", text: parts.join(" ") });
   }
 
+  /** Chạy kỹ năng cho một video. Trả về lỗi (nếu có) thay vì tự báo khi chạy hàng loạt. */
+  async function runOne(v: VideoItem, quiet = false): Promise<string | null> {
+    if (!skill) return "Chưa chọn kỹ năng";
+    const label = `Đang chạy “${skill.name}”…`;
+    setBusyFor(v.article_id, label);
+    try {
+      const r = await runAny(settings, skill.id, { article_id: v.article_id }, (t) => setBusyFor(v.article_id, `${label} ${t}`));
+      if (r.error && !quiet) setNotice({ kind: "err", text: r.error });
+      notifyResultsChanged();
+      return r.error ?? null;
+    } catch (e) {
+      if (!quiet) setNotice({ kind: "err", text: (e as Error).message });
+      return (e as Error).message;
+    } finally {
+      setBusyFor(v.article_id, null);
+    }
+  }
+
   async function runSkill(v: VideoItem) {
+    const notReady = await localNotReady(settings);
+    if (notReady) {
+      setNotice({ kind: "err", text: notReady });
+      return;
+    }
+    await runOne(v);
+    await reload();
+  }
+
+  /** Chạy kỹ năng lần lượt cho các video đã chọn (chưa có lời thoại thì lấy trước). */
+  async function runPicked() {
     if (!skill) return;
     const notReady = await localNotReady(settings);
     if (notReady) {
       setNotice({ kind: "err", text: notReady });
       return;
     }
-    setBusyFor(v.article_id, `Đang chạy “${skill.name}”…`);
-    try {
-      const r = await runAny(settings, skill.id, { article_id: v.article_id });
-      if (r.error) setNotice({ kind: "err", text: r.error });
-      notifyResultsChanged();
-    } catch (e) {
-      setNotice({ kind: "err", text: (e as Error).message });
-    } finally {
-      setBusyFor(v.article_id, null);
-      await reload();
+    const list = videos.filter((v) => picked.has(v.article_id));
+    let ok = 0;
+    const errs: string[] = [];
+    setNotice(null);
+    for (let i = 0; i < list.length; i++) {
+      const v = list[i];
+      setBatch(`Đang xử lý ${i + 1}/${list.length}: ${v.title}`);
+      if (!v.transcript && !(await getTranscript(v.article_id, true))) {
+        errs.push(`${v.title}: chưa lấy được lời thoại`);
+        continue;
+      }
+      const err = await runOne(v, true);
+      if (err) errs.push(`${v.title}: ${err}`);
+      else ok++;
     }
+    setBatch(null);
+    setPicked(new Set());
+    await reload();
+    setNotice({
+      kind: errs.length ? "err" : "ok",
+      text:
+        `Xong ${ok}/${list.length} video. Xem và gom kết quả ở mục Thư viện bài học.` +
+        (errs.length ? ` Lỗi: ${errs.join("; ")}` : ""),
+    });
   }
+
+  const togglePick = (id: number) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const noResult = videos.filter((v) => !(byArticle.get(v.article_id) ?? []).some((r) => r.status === "done" && r.skill_id === skillId));
 
   async function savePasted() {
     if (!pasting) return;
@@ -259,6 +312,26 @@ export default function Videos() {
         </span>
       </section>
 
+      {videos.length > 0 && (
+        <section className="panel row yt-pickbar" style={{ padding: 12, gap: 8 }}>
+          <label className="check small">
+            <input
+              type="checkbox"
+              checked={picked.size > 0 && picked.size === videos.length}
+              onChange={(e) => setPicked(e.target.checked ? new Set(videos.map((v) => v.article_id)) : new Set())}
+            />
+            Chọn tất cả
+          </label>
+          <button className="btn sm" disabled={!!batch || !noResult.length} onClick={() => setPicked(new Set(noResult.map((v) => v.article_id)))}>
+            Chọn video chưa chạy “{skill?.name ?? "kỹ năng"}” ({noResult.length})
+          </button>
+          <button className="btn sm green" disabled={!!batch || !picked.size || !skill} onClick={runPicked}>
+            ✨ Chạy cho {picked.size} video đã chọn
+          </button>
+          {batch && <span className="muted small">{batch}</span>}
+        </section>
+      )}
+
       {notice && (
         <div className={`notice ${notice.kind}`} role="status">
           <span style={{ flex: 1 }}>{notice.text}</span>
@@ -280,10 +353,17 @@ export default function Videos() {
           const working = busy.get(v.article_id);
           const res = byArticle.get(v.article_id) ?? [];
           const isOpen = open.has(v.article_id);
-          const channel = v.summary?.startsWith("Kênh: ") ? v.summary.slice(6) : null;
+          const channel = v.channel_name ?? (v.summary?.startsWith("Kênh: ") ? v.summary.slice(6) : null);
           return (
             <article key={v.article_id} className="video-item panel">
               <div className="video-top">
+                <input
+                  type="checkbox"
+                  aria-label={`Chọn video ${v.title}`}
+                  checked={picked.has(v.article_id)}
+                  onChange={() => togglePick(v.article_id)}
+                  style={{ width: 20, height: 20, flex: "none", marginTop: 4 }}
+                />
                 {v.image_url && (
                   <a className="video-thumb small-thumb" href={v.url} target="_blank" rel="noopener noreferrer" aria-label={`Xem video: ${v.title}`}>
                     <img src={v.image_url} alt="" loading="lazy" />
@@ -296,6 +376,11 @@ export default function Videos() {
                   </ExtLink>
                   <div className="row small" style={{ gap: 8 }}>
                     {channel && <span style={{ color: "var(--link)", fontWeight: 600 }}>{channel}</span>}
+                    {v.auto && (
+                      <span className="tag" title="Video được app tự lấy về theo lịch 9:45 sáng/tối (giờ Texas)">
+                        Tự lấy
+                      </span>
+                    )}
                     <span className="muted">Thêm lúc {formatTime(v.added_at)}</span>
                     {v.transcript ? (
                       <span className="tag green">
@@ -305,6 +390,9 @@ export default function Videos() {
                       <span className="tag">Chưa có lời thoại</span>
                     )}
                   </div>
+                  {!v.transcript && v.transcript_error && (
+                    <div className="small" style={{ color: "var(--red-text)" }}>Lần lấy tự động chưa được: {v.transcript_error}</div>
+                  )}
                   <div className="row" style={{ gap: 6 }}>
                     {!v.transcript && (
                       <button className="btn sm primary" disabled={!!working} onClick={() => getTranscript(v.article_id)}>

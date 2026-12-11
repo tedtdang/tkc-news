@@ -3,7 +3,7 @@
 //   - "ollama": gọi phần mềm Ollama đang chạy trên máy tính (http://localhost:11434).
 // Máy chủ vẫn chuẩn bị nội dung bài (toàn văn, lời thoại video, tin dán) và lưu kết quả.
 import type { MLCEngine } from "@mlc-ai/web-llm";
-import { prepareLocal, saveLocal, type AiResult } from "./api";
+import { prepareLocal, prepareMerge, saveLocal, type AiResult } from "./api";
 
 export type LocalEngine = "webllm" | "ollama";
 export const isLocalEngine = (p: string | null | undefined): p is LocalEngine => p === "webllm" || p === "ollama";
@@ -198,16 +198,49 @@ export async function runLocalSkill(
   model: string,
   skillId: string,
   item: { source_id?: string | null; article_id: number },
+  onProgress?: (text: string) => void,
 ): Promise<{ result: AiResult | null; error?: string }> {
-  const prep = await prepareLocal(skillId, item, MAX_CHARS[engineKind]);
+  const gen = (system: string, prompt: string) =>
+    engineKind === "webllm" ? generateWebLLM(model, system, prompt) : generateOllama(ollamaBase(), model, system, prompt);
   try {
-    const r = engineKind === "webllm"
-      ? await generateWebLLM(model, prep.system, prep.prompt)
-      : await generateOllama(ollamaBase(), model, prep.system, prep.prompt);
-    const text = cleanOutput(r.text);
-    if (!text) throw new Error("AI trên máy không trả về nội dung.");
-    const out = prep.note + text + (r.truncated ? "\n\n(Kết quả bị cắt vì quá dài.)" : "");
-    const saved = await saveLocal({ skillId, articleId: item.article_id, engine: engineKind, model, output: out, inputTokens: r.inputTokens, outputTokens: r.outputTokens });
+    const first = await prepareLocal(skillId, item, MAX_CHARS[engineKind]);
+    const total = first.parts ?? 1;
+    let out: string;
+    let inputTokens: number | null = 0;
+    let outputTokens: number | null = 0;
+    const addUsage = (r: { inputTokens: number | null; outputTokens: number | null }) => {
+      inputTokens = inputTokens == null || r.inputTokens == null ? null : inputTokens + r.inputTokens;
+      outputTokens = outputTokens == null || r.outputTokens == null ? null : outputTokens + r.outputTokens;
+    };
+    if (total <= 1) {
+      const r = await gen(first.system, first.prompt);
+      addUsage(r);
+      const text = cleanOutput(r.text);
+      if (!text) throw new Error("AI trên máy không trả về nội dung.");
+      out = first.note + text + (r.truncated ? "\n\n(Kết quả bị cắt vì quá dài.)" : "");
+    } else {
+      // Nội dung dài: làm từng phần rồi gộp lại.
+      const outputs: string[] = [];
+      for (let i = 0; i < total; i++) {
+        onProgress?.(`Đang đọc phần ${i + 1}/${total}…`);
+        const prep = i === 0 ? first : await prepareLocal(skillId, item, MAX_CHARS[engineKind], i);
+        const r = await gen(prep.system, prep.prompt);
+        addUsage(r);
+        const text = cleanOutput(r.text);
+        if (text) outputs.push(text);
+      }
+      if (!outputs.length) throw new Error("AI trên máy không trả về nội dung.");
+      if (outputs.length === 1) out = first.note + outputs[0];
+      else {
+        onProgress?.("Đang gộp kết quả các phần…");
+        const m = await prepareMerge(skillId, item.article_id, outputs);
+        const r = await gen(m.system, m.prompt);
+        addUsage(r);
+        const text = cleanOutput(r.text);
+        out = first.note + (text || outputs.join("\n\n")) + (r.truncated ? "\n\n(Kết quả bị cắt vì quá dài.)" : "");
+      }
+    }
+    const saved = await saveLocal({ skillId, articleId: item.article_id, engine: engineKind, model, output: out, inputTokens, outputTokens });
     return { result: saved.result };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

@@ -16,7 +16,7 @@ function readRoute(): Route {
   const [page, tab] = window.location.hash.replace(/^#\/?/, "").split("/");
   const aiTab: AiTab = tab === "results" || tab === "skills" || tab === "key" || tab === "paste" ? tab : "saved";
   const groupId = page === "groups" && tab ? decodeURIComponent(tab) : null;
-  const ytTab: YtTab = page === "videos" || tab === "transcripts" ? "transcripts" : "comments";
+  const ytTab: YtTab = page === "videos" || tab === "transcripts" ? "transcripts" : tab === "library" ? "library" : "comments";
   if (page === "videos" || page === "youtube") return { page: "youtube", tab: aiTab, ytTab, groupId };
   if (page === "sources" || page === "settings" || page === "ai" || page === "groups") return { page, tab: aiTab, ytTab, groupId };
   return { page: "feed", tab: aiTab, ytTab, groupId };

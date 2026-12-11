@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Me } from "../App";
 import { supabase } from "../lib/supabase";
-import { PROVIDERS, adminShared, adminUsers, aiKey, getSharedAi, listAiKeys, providerName, type AppUser, type ModelOption, type Provider, type SharedAi } from "../lib/api";
+import { PROVIDERS, adminShared, googleClientId, setGoogleClientId, adminUsers, aiKey, getSharedAi, listAiKeys, providerName, type AppUser, type ModelOption, type Provider, type SharedAi } from "../lib/api";
 import { formatTime } from "../lib/format";
 
 export default function Settings({ me }: { me: Me | null }) {
@@ -21,6 +21,7 @@ export default function Settings({ me }: { me: Me | null }) {
           API key và các kỹ năng AI nằm ở tab <a href="#/ai/key">Xử lý AI → API key</a>.
         </p>
       </section>
+      {me?.is_admin && <GoogleDriveAdmin />}
       {me?.is_admin && <SharedKeyAdmin />}
       {me?.is_admin && <UserAdmin />}
     </main>
@@ -338,5 +339,78 @@ function SharedKeyAdmin() {
         </div>
       )}
     </section>
+  );
+}
+
+function GoogleDriveAdmin() {
+  const [id, setId] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  useEffect(() => {
+    googleClientId()
+      .then((v) => {
+        setSaved(v);
+        setId(v ?? "");
+      })
+      .catch(() => {});
+  }, []);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const v = id.trim();
+    if (v && !/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(v))
+      return setMsg({ kind: "err", text: "Client ID phải có dạng 123456-abc….apps.googleusercontent.com" });
+    try {
+      await setGoogleClientId(v);
+      setSaved(v || null);
+      setMsg({ kind: "ok", text: v ? "Đã lưu. Mọi người giờ có thể bấm “Lưu lên Google Drive”." : "Đã tắt lưu lên Google Drive." });
+    } catch (err) {
+      setMsg({ kind: "err", text: (err as Error).message });
+    }
+  }
+
+  const origin = window.location.origin;
+  return (
+    <form className="panel" onSubmit={save} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <h2>Google Drive (quản trị viên)</h2>
+      <p className="muted" style={{ margin: 0 }}>
+        Để mọi người lưu bình luận và bài học lên Google Drive của chính họ, app cần một “OAuth Client ID” loại <b>Web application</b>. Client ID không
+        phải bí mật. App chỉ xin quyền thấy những file do chính app tạo ra, không đọc được file khác trong Drive.
+      </p>
+      <ol className="small" style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 4 }}>
+        <li>
+          Vào <ExtA href="https://console.cloud.google.com/apis/library/drive.googleapis.com">Google Cloud → Google Drive API</ExtA>, bấm <b>Enable</b>.
+        </li>
+        <li>
+          Vào <ExtA href="https://console.cloud.google.com/auth/audience">Google Auth Platform → Audience</ExtA>: nếu đang “Testing”, thêm Gmail của bạn và
+          đồng nghiệp vào <b>Test users</b>.
+        </li>
+        <li>
+          Vào <ExtA href="https://console.cloud.google.com/auth/clients">Clients</ExtA> → <b>Create client</b> → Application type: <b>Web application</b>.
+          Ở <b>Authorized JavaScript origins</b> thêm <code>{origin}</code>. (Client loại “Desktop app” sẽ không dùng được.)
+        </li>
+        <li>Sao chép Client ID (đuôi .apps.googleusercontent.com) dán vào ô dưới.</li>
+      </ol>
+      <label className="field">
+        <span className="row" style={{ gap: 8 }}>
+          OAuth Client ID {saved ? <span className="tag green">đang dùng</span> : <span className="tag">chưa có</span>}
+        </span>
+        <input className="input" placeholder="123456-abc….apps.googleusercontent.com" value={id} onChange={(e) => setId(e.target.value)} />
+      </label>
+      <div className="row between">
+        <span className="muted small">Để trống rồi lưu để tắt.</span>
+        <button className="btn primary">Lưu</button>
+      </div>
+      {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
+    </form>
+  );
+}
+
+function ExtA({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
   );
 }

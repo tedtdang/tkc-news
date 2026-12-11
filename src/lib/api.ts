@@ -309,6 +309,7 @@ export interface AiResult {
   model: string | null;
   cost_usd: number | null;
   is_read: boolean;
+  tags: string[];
   created_at: string;
 }
 
@@ -601,11 +602,19 @@ export interface LocalPrepared {
   note: string;
   skill_name: string;
   title: string;
+  /** Nội dung dài được chia phần: đây là phần thứ `part` (từ 0) trên tổng `parts`. */
+  part?: number;
+  parts?: number;
 }
 
 /** Máy chủ chuẩn bị đề bài (nội dung bài + hướng dẫn kỹ năng) để AI trên máy chạy. */
-export function prepareLocal(skillId: string, item: { source_id?: string | null; article_id: number }, maxChars: number) {
-  return invoke<LocalPrepared>("ai", { action: "prepare", skill_id: skillId, source_id: item.source_id, article_id: item.article_id, max_chars: maxChars });
+export function prepareLocal(skillId: string, item: { source_id?: string | null; article_id: number }, maxChars: number, part = 0) {
+  return invoke<LocalPrepared>("ai", { action: "prepare", skill_id: skillId, source_id: item.source_id, article_id: item.article_id, max_chars: maxChars, part });
+}
+
+/** Đề bài để AI trên máy gộp kết quả các phần lại. */
+export function prepareMerge(skillId: string, articleId: number, outputs: string[]) {
+  return invoke<{ system: string; prompt: string }>("ai", { action: "prepare_merge", skill_id: skillId, article_id: articleId, outputs });
 }
 
 /** Lưu kết quả do AI trên máy tạo ra vào thẻ Kết quả. */
@@ -678,6 +687,10 @@ export interface VideoItem {
   transcript: string | null;
   /** captions = phụ đề YouTube, gemini = AI nghe video, manual = tự dán */
   transcript_source: "captions" | "gemini" | "manual" | null;
+  /** Video do lịch tự động lấy về (9:45 sáng/tối giờ Texas). */
+  auto: boolean;
+  transcript_error: string | null;
+  channel_name: string | null;
 }
 
 export async function listVideos(): Promise<VideoItem[]> {
@@ -715,6 +728,7 @@ export interface YtComment {
   video_title: string;
   author: string;
   author_url: string | null;
+  author_channel_id: string | null;
   text: string;
   likes: number;
   published_at: string;
@@ -723,6 +737,8 @@ export interface YtComment {
 
 export interface YtCommentsResult {
   channel: { id: string; title: string };
+  mode: "channel" | "videos";
+  note?: string;
   videos_checked: number;
   videos_no_comments: number;
   comments: YtComment[];
@@ -744,8 +760,8 @@ export function deleteYoutubeKey() {
   return invoke<{ ok: true }>("youtube", { action: "delete_key" });
 }
 
-export function channelComments(channel: string, hours: number, maxVideos: number) {
-  return invoke<YtCommentsResult>("youtube", { action: "comments", channel, hours, max_videos: maxVideos });
+export function channelComments(channel: string, hours: number, maxVideos: number, mode: "channel" | "videos" = "channel") {
+  return invoke<YtCommentsResult>("youtube", { action: "comments", channel, hours, max_videos: maxVideos, mode });
 }
 
 // ---------------------------------------------------------------- Kênh YouTube đã lưu (thẻ Lời thoại)
@@ -783,4 +799,41 @@ export interface LatestVideos {
 
 export function latestVideos(channel: string, count: number) {
   return invoke<LatestVideos>("youtube", { action: "latest_videos", channel, count });
+}
+
+// ---------------------------------------------------------------- Thư viện bài học
+
+/** Kết quả AI của một kỹ năng (mặc định: mọi kỹ năng), có thể lọc theo từ khóa và nhãn. */
+export async function listLibrary(opts: { skillName: string; tag: string; query: string; limit: number }): Promise<AiResult[]> {
+  let q = supabase.from("ai_results").select("*").eq("status", "done").order("created_at", { ascending: false }).limit(opts.limit);
+  if (opts.skillName) q = q.eq("skill_name", opts.skillName);
+  if (opts.tag) q = q.contains("tags", [opts.tag]);
+  const words = opts.query.trim().replace(/[%_,()]/g, " ").split(/\s+/).filter(Boolean);
+  for (const w of words) q = q.or(`title.ilike.%${w}%,output.ilike.%${w}%`);
+  return check(await q) as AiResult[];
+}
+
+/** Mọi nhãn đang dùng, kèm số lần dùng. */
+export async function libraryTags(): Promise<{ tag: string; n: number }[]> {
+  const rows = check(await supabase.from("ai_results").select("tags").neq("tags", "{}").limit(5000)) as { tags: string[] }[];
+  const m = new Map<string, number>();
+  for (const r of rows) for (const t of r.tags) m.set(t, (m.get(t) ?? 0) + 1);
+  return [...m.entries()].map(([tag, n]) => ({ tag, n })).sort((a, b) => a.tag.localeCompare(b.tag, "vi"));
+}
+
+export async function setResultTags(id: number, tags: string[]) {
+  const clean = [...new Set(tags.map((t) => t.trim().replace(/\s+/g, " ")).filter(Boolean))].slice(0, 20);
+  check(await supabase.from("ai_results").update({ tags: clean }).eq("id", id));
+  return clean;
+}
+
+// ---------------------------------------------------------------- Google Drive
+
+export async function googleClientId(): Promise<string | null> {
+  const r = check(await supabase.from("app_settings").select("google_client_id").eq("id", 1).maybeSingle()) as { google_client_id: string | null } | null;
+  return r?.google_client_id ?? null;
+}
+
+export async function setGoogleClientId(id: string) {
+  check(await supabase.rpc("set_google_client_id", { p_id: id }));
 }
