@@ -313,3 +313,5 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 .yt-video { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .yt-comment.picked { background: #13243a; border-radius: 8px; margin: 0 -8px; padding-left: 8px; padding-right: 8px; }
 @media (min-width: 900px) { .yt-pickbar { position: sticky; top: 72px; z-index: 5; } }
+.yt-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex-basis: 100%; order: 10; padding-top: 4px; }
+.yt-fields .check { min-height: 32px; }

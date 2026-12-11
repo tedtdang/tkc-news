@@ -23,15 +23,19 @@ const HOURS = [
 ] as const;
 
 type View = "author" | "list";
-type CopyFmt = "full" | "name_link" | "name_channel" | "link" | "text";
+type Field = "author" | "author_url" | "text" | "comment_url" | "video" | "time" | "likes";
 
-const COPY_FORMATS: [CopyFmt, string][] = [
-  ["full", "Tên + bình luận + link bình luận"],
-  ["name_link", "Tên + link bình luận"],
-  ["name_channel", "Tên + link kênh người viết"],
-  ["link", "Chỉ link bình luận"],
-  ["text", "Chỉ nội dung bình luận"],
+const FIELDS: [Field, string][] = [
+  ["author", "Tên người viết"],
+  ["author_url", "Link kênh người viết"],
+  ["text", "Nội dung bình luận"],
+  ["comment_url", "Link bình luận"],
+  ["video", "Tên video"],
+  ["time", "Thời gian"],
+  ["likes", "Lượt thích"],
 ];
+const DEFAULT_FIELDS: Field[] = ["author", "text", "comment_url"];
+const FIELDS_KEY = "tkc.ytcomments.fields";
 type Sort = "length" | "time" | "likes";
 
 interface Prefs {
@@ -59,19 +63,43 @@ function savePrefs(p: Prefs) {
 const videoUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
 const commentUrl = (c: YtComment) => `${videoUrl(c.video_id)}&lc=${encodeURIComponent(c.id)}`;
 
-function formatComment(c: YtComment, fmt: CopyFmt): string {
-  switch (fmt) {
-    case "full":
-      return `${c.author}\n${c.text}\nLink: ${commentUrl(c)}`;
-    case "name_link":
-      return `${c.author} — ${commentUrl(c)}`;
-    case "name_channel":
-      return `${c.author} — ${c.author_url ?? "(không có link kênh)"}`;
-    case "link":
-      return commentUrl(c);
+function fieldValue(c: YtComment, f: Field): string {
+  switch (f) {
+    case "author":
+      return c.author;
+    case "author_url":
+      return c.author_url ?? "";
     case "text":
       return c.text;
+    case "comment_url":
+      return commentUrl(c);
+    case "video":
+      return c.video_title;
+    case "time":
+      return formatTime(c.published_at);
+    case "likes":
+      return String(c.likes);
   }
+}
+
+const LINE_LABEL: Partial<Record<Field, string>> = {
+  author_url: "Link kênh",
+  comment_url: "Link bình luận",
+  video: "Video",
+  time: "Thời gian",
+  likes: "Lượt thích",
+};
+
+/** Ghép các mục đã tick theo thứ tự cố định. Chỉ một mục thì để nguyên giá trị, không kèm nhãn. */
+function formatComment(c: YtComment, fields: Field[]): string {
+  const chosen = FIELDS.map(([f]) => f).filter((f) => fields.includes(f));
+  if (chosen.length === 1) return fieldValue(c, chosen[0]);
+  return chosen
+    .map((f) => {
+      const v = fieldValue(c, f);
+      return LINE_LABEL[f] ? `${LINE_LABEL[f]}: ${v || "(không có)"}` : v;
+    })
+    .join("\n");
 }
 
 function csvCell(v: string | number | boolean) {
@@ -110,13 +138,16 @@ export default function YtComments() {
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [fmt, setFmt] = useState<CopyFmt>(() => {
+  const [fields, setFields] = useState<Field[]>(() => {
     try {
-      return (localStorage.getItem("tkc.ytcomments.fmt") as CopyFmt) || "full";
+      const v = JSON.parse(localStorage.getItem(FIELDS_KEY) ?? "null");
+      return Array.isArray(v) && v.length ? v : DEFAULT_FIELDS;
     } catch {
-      return "full";
+      return DEFAULT_FIELDS;
     }
   });
+  const presetHours = HOURS.some(([h]) => h === prefs.hours);
+  const [customHours, setCustomHours] = useState(!presetHours);
   const [flash, setFlash] = useState<string | null>(null);
 
   useEffect(() => {
@@ -225,10 +256,11 @@ export default function YtComments() {
     setTimeout(() => setCopied(false), 1500);
   }
 
-  function changeFmt(f: CopyFmt) {
-    setFmt(f);
+  function toggleField(f: Field) {
+    const n = fields.includes(f) ? fields.filter((x) => x !== f) : [...fields, f];
+    setFields(n);
     try {
-      localStorage.setItem("tkc.ytcomments.fmt", f);
+      localStorage.setItem(FIELDS_KEY, JSON.stringify(n));
     } catch {
       /* bỏ qua */
     }
@@ -264,13 +296,22 @@ export default function YtComments() {
   }
 
   function copySelected() {
-    const sep = fmt === "full" ? "\n\n" : "\n";
-    copyText(pickedList.map((c) => formatComment(c, fmt)).join(sep), `Đã sao chép ${pickedList.length} bình luận ✓`);
+    const sep = fields.length > 1 ? "\n\n" : "\n";
+    copyText(pickedList.map((c) => formatComment(c, fields)).join(sep), `Đã sao chép ${pickedList.length} bình luận ✓`);
   }
 
   function downloadCsv(onlyPicked = false) {
-    const head = ["Người viết", "Link kênh người viết", "Bình luận", "Số ký tự", "Lượt thích", "Thời gian", "Là trả lời", "Video", "Link bình luận"];
-    const rows = (onlyPicked ? pickedList : flat).map((c) => [c.author, c.author_url ?? "", c.text, c.text.length, c.likes, c.published_at, c.is_reply ? "có" : "", c.video_title, commentUrl(c)]);
+    let head: string[];
+    let rows: (string | number)[][];
+    if (onlyPicked) {
+      // Phần đã chọn: chỉ các cột đã tick.
+      const chosen = FIELDS.filter(([f]) => fields.includes(f));
+      head = chosen.map(([, label]) => label);
+      rows = pickedList.map((c) => chosen.map(([f]) => fieldValue(c, f)));
+    } else {
+      head = ["Người viết", "Link kênh người viết", "Bình luận", "Số ký tự", "Lượt thích", "Thời gian", "Là trả lời", "Video", "Link bình luận"];
+      rows = flat.map((c) => [c.author, c.author_url ?? "", c.text, c.text.length, c.likes, c.published_at, c.is_reply ? "có" : "", c.video_title, commentUrl(c)]);
+    }
     const csv = "﻿" + [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
     const name = `binh-luan-${(result?.channel.title ?? "kenh").replace(/[\\/:*?"<>|]+/g, " ").trim()}-${new Date().toISOString().slice(0, 10)}.csv`;
     download(name, csv, "text/csv;charset=utf-8");
@@ -298,7 +339,7 @@ export default function YtComments() {
       </div>
       <div className="yt-text">{c.text}</div>
       <div className="row" style={{ gap: 6 }}>
-        <button className="btn sm" onClick={() => copyText(formatComment(c, fmt), "Đã sao chép ✓")} title={`Sao chép: ${COPY_FORMATS.find((x) => x[0] === fmt)![1]}`}>
+        <button className="btn sm" disabled={!fields.length} onClick={() => copyText(formatComment(c, fields), "Đã sao chép ✓")} title="Sao chép các mục đã tick ở thanh phía trên">
           ⧉ Sao chép
         </button>
         <button className="btn sm" onClick={() => copyText(commentUrl(c), "Đã sao chép link ✓")}>
@@ -389,13 +430,42 @@ export default function YtComments() {
           </label>
           <label className="field">
             Bình luận trong
-            <select className="select" value={prefs.hours} onChange={(e) => update({ hours: Number(e.target.value) })}>
-              {HOURS.map(([h, l]) => (
-                <option key={h} value={h}>
-                  {l} gần nhất
-                </option>
-              ))}
-            </select>
+            <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+              <select
+                className="select"
+                value={customHours ? "custom" : prefs.hours}
+                onChange={(e) => {
+                  if (e.target.value === "custom") setCustomHours(true);
+                  else {
+                    setCustomHours(false);
+                    update({ hours: Number(e.target.value) });
+                  }
+                }}
+              >
+                {HOURS.map(([h, l]) => (
+                  <option key={h} value={h}>
+                    {l} gần nhất
+                  </option>
+                ))}
+                <option value="custom">Tự nhập số giờ…</option>
+              </select>
+              {customHours && (
+                <>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={720}
+                    step={1}
+                    style={{ width: 90 }}
+                    aria-label="Số giờ gần nhất"
+                    value={prefs.hours}
+                    onChange={(e) => update({ hours: Math.max(1, Math.min(720, Math.round(Number(e.target.value) || 1))) })}
+                  />
+                  <span className="small">giờ</span>
+                </>
+              )}
+            </div>
           </label>
           <label className="field">
             Xem ở
@@ -465,20 +535,19 @@ export default function YtComments() {
               Chọn tất cả{query ? " (đang lọc)" : ""}
             </label>
             <span className="muted">· đã chọn {pickedList.length}</span>
-            <label className="row" style={{ gap: 6 }}>
-              <span className="small">Sao chép dạng</span>
-              <select className="select" value={fmt} onChange={(e) => changeFmt(e.target.value as CopyFmt)}>
-                {COPY_FORMATS.map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="btn sm primary" disabled={!pickedList.length} onClick={copySelected}>
+            <div className="yt-fields" role="group" aria-label="Mục cần sao chép">
+              <span className="small">Sao chép gồm:</span>
+              {FIELDS.map(([f, label]) => (
+                <label key={f} className="check small">
+                  <input type="checkbox" checked={fields.includes(f)} onChange={() => toggleField(f)} />
+                  {label}
+                </label>
+              ))}
+            </div>
+            <button className="btn sm primary" disabled={!pickedList.length || !fields.length} onClick={copySelected}>
               ⧉ Sao chép {pickedList.length || ""} bình luận đã chọn
             </button>
-            <button className="btn sm" disabled={!pickedList.length} onClick={() => downloadCsv(true)}>
+            <button className="btn sm" disabled={!pickedList.length || !fields.length} onClick={() => downloadCsv(true)}>
               Tải CSV đã chọn
             </button>
             {pickedList.length > 0 && (
