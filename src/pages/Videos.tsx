@@ -253,11 +253,11 @@ export default function Videos() {
     });
   }
 
-  /** Lưu lời thoại một video thành Google Docs: TKC News / Lời thoại YouTube / <kênh>. */
+  /** Lưu lời thoại một video thành Google Docs: TKC News / Transcript. */
   async function videoToDrive(v: VideoItem) {
     const day = (v.published_at ?? v.added_at).slice(0, 10);
     const link = await saveToDrive({
-      folder: ["Lời thoại YouTube", safeName(channelOf(v) ?? "Khác")],
+      folder: "Transcript",
       name: `${day} - ${safeName(v.title)}`,
       content: transcriptHtml(v),
       as: "doc",
@@ -286,7 +286,7 @@ export default function Videos() {
     setNotice({
       kind: errs.length ? "err" : "ok",
       text:
-        (ok ? `Đã lưu lời thoại của ${ok} video lên Google Drive (thư mục TKC News / Lời thoại YouTube / tên kênh).` : "") +
+        (ok ? `Đã lưu lời thoại của ${ok} video lên Google Drive (thư mục TKC News / Transcript).` : "") +
         (errs.length ? ` Lỗi: ${errs.join("; ")}` : ""),
     });
   }
