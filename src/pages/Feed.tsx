@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  addVideo,
   emptyFilters,
   feedStats,
   listFeed,
@@ -157,6 +158,15 @@ export default function Feed() {
       refreshStats();
     } catch (e) {
       setItems((xs) => xs.map((x) => (x.article_id === it.article_id && x.source_id === it.source_id ? it : x)));
+      setNotice({ kind: "err", text: (e as Error).message });
+    }
+  }
+
+  async function toTranscripts(it: FeedItem) {
+    try {
+      await addVideo(it.url);
+      setNotice({ kind: "ok", text: `Đã đưa “${it.title}” sang thẻ Lời thoại.` });
+    } catch (e) {
       setNotice({ kind: "err", text: (e as Error).message });
     }
   }
@@ -404,6 +414,11 @@ export default function Feed() {
             {it.summary && <p className="card-sum">{it.summary}</p>}
             <div className="card-foot">
               <span style={{ flex: 1 }} />
+              {isYouTubeUrl(it.url) && (
+                <button className="btn sm" title="Đưa video này sang thẻ Lời thoại để lấy lời thoại và trích bài học" onClick={() => toTranscripts(it)}>
+                  📝 Lời thoại
+                </button>
+              )}
               <button
                 className={`btn icon${it.saved ? " on" : ""}`}
                 aria-label={it.saved ? "Bỏ lưu" : "Lưu để xử lý AI"}

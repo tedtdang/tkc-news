@@ -38,7 +38,7 @@ import LocalModelPicker from "../components/LocalModelPicker";
 import { isLocalEngine, isWebLLMDownloaded, runLocalSkill } from "../lib/localAi";
 
 /** AI trong trình duyệt mà chưa tải mô hình thì chưa chạy được. */
-async function localNotReady(settings: AiSettings | null): Promise<string | null> {
+export async function localNotReady(settings: AiSettings | null): Promise<string | null> {
   if (settings?.provider !== "webllm") return null;
   return (await isWebLLMDownloaded(settings.model))
     ? null
@@ -48,7 +48,7 @@ async function localNotReady(settings: AiSettings | null): Promise<string | null
 export type AiTab = "saved" | "results" | "skills" | "key" | "paste";
 
 /** Chạy kỹ năng bằng hãng AI qua API, hoặc bằng AI trên máy nếu người dùng chọn vậy. */
-function runAny(settings: AiSettings | null, skillId: string, item: { source_id?: string | null; article_id: number }) {
+export function runAny(settings: AiSettings | null, skillId: string, item: { source_id?: string | null; article_id: number }) {
   if (settings && isLocalEngine(settings.provider)) return runLocalSkill(settings.provider, settings.model, skillId, item);
   return runSkillOn(skillId, item);
 }

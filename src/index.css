@@ -289,3 +289,18 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 .ssel-empty { padding: 9px 10px; color: var(--muted); font-size: 13px; }
 .edit-item { display: flex; flex-direction: column; gap: 10px; background: #131315; border: 1px solid var(--blue-line); border-radius: 12px; padding: 12px; }
 .edited-content { border-left: 3px solid #3b8cf0; padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 4px; }
+
+/* Lời thoại video */
+.video-item { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+.video-top { display: flex; gap: 14px; align-items: flex-start; }
+.small-thumb { width: 200px; flex: none; }
+.small-thumb .play { width: 40px; height: 28px; font-size: 13px; border-radius: 8px; }
+.transcript-box { white-space: pre-wrap; font-size: 13px; line-height: 1.6; color: #c9c9cf; background: #111113; border: 1px solid #26262b; border-radius: 10px; padding: 12px 14px; max-height: 320px; overflow: auto; }
+.video-result { border-top: 1px solid #26262b; padding-top: 10px; }
+.video-result summary { cursor: pointer; list-style-position: inside; }
+.video-result .output { margin-top: 8px; }
+.video-result .err-text { max-width: none; }
+@media (max-width: 640px) {
+  .video-top { flex-direction: column; }
+  .small-thumb { width: 100%; }
+}

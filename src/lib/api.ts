@@ -664,3 +664,45 @@ export async function editGroupItem(groupId: string, articleId: number, p: { tit
       .eq("article_id", articleId),
   );
 }
+
+// ---------------------------------------------------------------- Lời thoại video
+
+export interface VideoItem {
+  article_id: number;
+  added_at: string;
+  url: string;
+  title: string;
+  summary: string | null;
+  image_url: string | null;
+  published_at: string | null;
+  transcript: string | null;
+  /** captions = phụ đề YouTube, gemini = AI nghe video, manual = tự dán */
+  transcript_source: "captions" | "gemini" | "manual" | null;
+}
+
+export async function listVideos(): Promise<VideoItem[]> {
+  return check(await supabase.from("my_videos").select("*").order("added_at", { ascending: false })) as VideoItem[];
+}
+
+export function addVideo(url: string) {
+  return invoke<{ article_id: number; title: string }>("ai", { action: "video_add", url });
+}
+
+export function fetchTranscript(articleId: number) {
+  return invoke<{ transcript?: string; source?: VideoItem["transcript_source"]; error?: string }>("ai", { action: "video_transcript", article_id: articleId });
+}
+
+/** Tự dán lời thoại (null = bỏ lời thoại tự dán). */
+export async function setOwnTranscript(articleId: number, text: string | null) {
+  check(await supabase.from("video_items").update({ transcript: text?.trim() || null }).eq("article_id", articleId));
+}
+
+export async function removeVideo(articleId: number) {
+  check(await supabase.from("video_items").delete().eq("article_id", articleId));
+}
+
+/** Kết quả AI của các video, mới nhất trước. */
+export async function resultsForArticles(ids: number[]): Promise<AiResult[]> {
+  if (!ids.length) return [];
+  return check(await supabase.from("ai_results").select("*").in("article_id", ids).order("created_at", { ascending: false })) as AiResult[];
+}

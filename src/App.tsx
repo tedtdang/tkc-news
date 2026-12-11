@@ -7,15 +7,16 @@ import Feed from "./pages/Feed";
 import Sources from "./pages/Sources";
 import Settings from "./pages/Settings";
 import Ai, { type AiTab } from "./pages/Ai";
+import Videos from "./pages/Videos";
 import Groups from "./pages/Groups";
 
-type Route = { page: "feed" | "sources" | "settings" | "ai" | "groups"; tab: AiTab; groupId: string | null };
+type Route = { page: "feed" | "sources" | "settings" | "ai" | "groups" | "videos"; tab: AiTab; groupId: string | null };
 
 function readRoute(): Route {
   const [page, tab] = window.location.hash.replace(/^#\/?/, "").split("/");
   const aiTab: AiTab = tab === "results" || tab === "skills" || tab === "key" || tab === "paste" ? tab : "saved";
   const groupId = page === "groups" && tab ? decodeURIComponent(tab) : null;
-  if (page === "sources" || page === "settings" || page === "ai" || page === "groups") return { page, tab: aiTab, groupId };
+  if (page === "sources" || page === "settings" || page === "ai" || page === "groups" || page === "videos") return { page, tab: aiTab, groupId };
   return { page: "feed", tab: aiTab, groupId };
 }
 
@@ -84,6 +85,7 @@ export default function App() {
             {link("sources", "#/sources", "Kênh nguồn")}
             {link("ai", "#/ai/saved", "Xử lý AI")}
             {link("groups", "#/groups", "Nhóm tin")}
+            {link("videos", "#/videos", "Lời thoại")}
             {link("settings", "#/settings", "Cài đặt")}
           </nav>
           <div className="spacer" />
@@ -97,6 +99,7 @@ export default function App() {
       {route.page === "sources" && <Sources />}
       {route.page === "ai" && <Ai tab={route.tab} />}
       {route.page === "groups" && <Groups groupId={route.groupId} />}
+      {route.page === "videos" && <Videos />}
       {route.page === "settings" && <Settings me={me} />}
     </>
   );

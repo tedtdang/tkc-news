@@ -5,10 +5,12 @@
 //   run         – chạy một kỹ năng trên một bài đã lưu, ghi kết quả vào ai_results
 //   prepare     – chuẩn bị đề bài (nội dung bài + hướng dẫn kỹ năng) để chạy AI ngay trên máy người dùng
 //   save_local  – lưu kết quả do AI trên máy người dùng tạo ra
+//   video_add        – thêm video YouTube vào thẻ Lời thoại
+//   video_transcript – lấy lời thoại của một video trong thẻ Lời thoại
 import { defaultFetcher } from "../_shared/collect.ts";
 import { extractArticleText, isSocial, isYouTube } from "../_shared/parse.ts";
 import { geminiTranscribe, isProvider, listModels, pickGeminiForVideo, runOn, SkillError, validateKeyFormat, type Provider } from "../_shared/providers.ts";
-import { getTranscript } from "../_shared/youtube.ts";
+import { getTranscript, videoIdOf } from "../_shared/youtube.ts";
 import { buildPrompt, SYSTEM } from "../_shared/claude.ts";
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
 
@@ -53,18 +55,57 @@ Deno.serve(async (req) => {
       .eq("user_id", user.id).eq("article_id", articleId);
     if (sourceId) itemQuery = itemQuery.eq("source_id", sourceId);
     const { data: item } = await itemQuery.limit(1).maybeSingle();
+    // Lời thoại người dùng tự dán ở thẻ Lời thoại được ưu tiên.
+    const { data: vid } = await admin.from("video_items").select("transcript")
+      .eq("user_id", user.id).eq("article_id", articleId).maybeSingle();
     // deno-lint-ignore no-explicit-any
-    if ((item as any)?.articles) return { art: (item as any).articles, sourceName: ((item as any).sources?.name ?? null) as string | null };
+    const withOwn = (art: any) => (vid?.transcript ? { ...art, transcript: vid.transcript, transcript_source: "manual" } : art);
+    // deno-lint-ignore no-explicit-any
+    if ((item as any)?.articles) return { art: withOwn((item as any).articles), sourceName: ((item as any).sources?.name ?? null) as string | null };
 
     const { data: res } = await admin.from("ai_results").select("source_name")
       .eq("user_id", user.id).eq("article_id", articleId).limit(1).maybeSingle();
     const { data: grp } = res ? { data: null } : await admin.from("news_group_items").select("source_name")
       .eq("user_id", user.id).eq("article_id", articleId).limit(1).maybeSingle();
-    const owned = res ?? grp;
+    const owned = res ?? grp ?? (vid ? { source_name: "YouTube" } : null);
     if (!owned) return null;
     const { data: art } = await admin.from("articles").select(cols).eq("id", articleId).maybeSingle();
     if (!art) return null;
-    return { art, sourceName: (owned.source_name ?? null) as string | null };
+    return { art: withOwn(art), sourceName: (owned.source_name ?? null) as string | null };
+  };
+
+  /**
+   * Lời thoại video YouTube: đã có sẵn thì dùng; chưa có thì lấy phụ đề YouTube,
+   * nếu bị chặn thì nhờ Gemini nghe video (cần API key Gemini). Lưu lại để lần sau không phải lấy lại.
+   */
+  // deno-lint-ignore no-explicit-any
+  const loadTranscript = async (articleId: number, art: any, ctx: { provider: string; model: string }) => {
+    let transcript: string | null = art.transcript ?? null;
+    let source: string | null = art.transcript_source ?? null;
+    let error = "";
+    if (!transcript) {
+      const cap = await getTranscript(art.url, defaultFetcher).catch(() => null);
+      if (cap) {
+        transcript = cap.text;
+        source = "captions";
+        await admin.from("articles").update({ transcript, transcript_source: source }).eq("id", articleId);
+      }
+    }
+    if (!transcript) {
+      const gKey = (await getKey("google"))?.key ?? null;
+      if (gKey) {
+        try {
+          const gModel = ctx.provider === "google" ? ctx.model : pickGeminiForVideo(await listModels("google", gKey));
+          if (!gModel) throw new SkillError("Không tìm thấy mô hình Gemini phù hợp.");
+          transcript = await geminiTranscribe(gKey, gModel, art.url);
+          source = "gemini";
+          await admin.from("articles").update({ transcript, transcript_source: source }).eq("id", articleId);
+        } catch (e) {
+          error = e instanceof Error ? e.message : String(e);
+        }
+      }
+    }
+    return { transcript, source, error };
   };
 
   /** AI xử lý xong thì bỏ bài gốc khỏi trang Tin tức (nội dung bài vẫn giữ để chạy lại từ Kết quả). */
@@ -97,28 +138,9 @@ Deno.serve(async (req) => {
       if (truncated) text = text.slice(0, 60000);
     } else if (isYouTube(art.url)) {
       // Video: tóm tắt dựa trên lời thoại. Lấy phụ đề YouTube; nếu bị chặn thì nhờ Gemini nghe video.
-      let transcript: string | null = art.transcript ?? null;
-      let tError = "";
-      if (!transcript) {
-        const cap = await getTranscript(art.url, defaultFetcher).catch(() => null);
-        if (cap) {
-          transcript = cap.text;
-          await admin.from("articles").update({ transcript, transcript_source: "captions" }).eq("id", articleId);
-        }
-      }
-      if (!transcript) {
-        const gKey = (await getKey("google"))?.key ?? null;
-        if (gKey) {
-          try {
-            const gModel = ctx.provider === "google" ? ctx.model : pickGeminiForVideo(await listModels("google", gKey));
-            if (!gModel) throw new SkillError("Không tìm thấy mô hình Gemini phù hợp.");
-            transcript = await geminiTranscribe(gKey, gModel, art.url);
-            await admin.from("articles").update({ transcript, transcript_source: "gemini" }).eq("id", articleId);
-          } catch (e) {
-            tError = e instanceof Error ? e.message : String(e);
-          }
-        }
-      }
+      const t = await loadTranscript(articleId, art, ctx);
+      const transcript = t.transcript;
+      const tError = t.error;
       if (transcript) {
         truncated = transcript.length > 60000;
         text = `(Đây là lời thoại của video YouTube.)\n\n${truncated ? transcript.slice(0, 60000) : transcript}\n\nMô tả video: ${art.summary ?? ""}`;
@@ -298,6 +320,55 @@ Deno.serve(async (req) => {
         if (error) throw new Error(error.message);
         if (ok) await removeOriginal(Number(body.article_id));
         return json({ result: row });
+      }
+
+      case "video_add": {
+        const id = videoIdOf(String(body.url ?? ""));
+        if (!id) return json({ error: "Link này không phải video YouTube." }, 400);
+        const url = `https://www.youtube.com/watch?v=${id}`;
+        let { data: art } = await admin.from("articles").select("id,title").eq("url", url).maybeSingle();
+        if (!art) {
+          // Lấy tên video và kênh qua oEmbed (công khai, không cần key).
+          let title = url;
+          let channel: string | null = null;
+          try {
+            const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`);
+            if (r.ok) {
+              const o = await r.json();
+              title = String(o.title ?? url).slice(0, 500);
+              channel = o.author_name ? String(o.author_name).slice(0, 200) : null;
+            }
+          } catch { /* giữ link làm tiêu đề */ }
+          const ins = await admin.from("articles").upsert({
+            url,
+            host: "youtube.com",
+            title,
+            summary: channel ? `Kênh: ${channel}` : null,
+            image_url: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+          }, { onConflict: "url" }).select("id,title").single();
+          if (ins.error) throw new Error(ins.error.message);
+          art = ins.data;
+        }
+        const { error } = await admin.from("video_items")
+          .upsert({ user_id: user.id, article_id: art!.id }, { onConflict: "user_id,article_id", ignoreDuplicates: true });
+        if (error) throw new Error(error.message);
+        return json({ article_id: art!.id, title: art!.title });
+      }
+
+      case "video_transcript": {
+        const articleId = Number(body.article_id);
+        const { data: vid } = await admin.from("video_items").select("article_id")
+          .eq("user_id", user.id).eq("article_id", articleId).maybeSingle();
+        if (!vid) return json({ error: "Không tìm thấy video trong danh sách của bạn." }, 404);
+        const found = await findArticle(articleId, null);
+        if (!found) return json({ error: "Không tìm thấy video." }, 404);
+        const t = await loadTranscript(articleId, found.art, { provider: "local", model: "" });
+        if (t.transcript) return json({ transcript: t.transcript, source: t.source });
+        return json({
+          error: t.error
+            ? `Không lấy được lời thoại: ${t.error}`
+            : "YouTube chặn lấy phụ đề tự động. Cài API key Gemini (thẻ Xử lý AI → API key) để AI nghe video, hoặc bấm “Dán lời thoại” để tự dán.",
+        }, 200);
       }
 
       default:

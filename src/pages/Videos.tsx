@@ -1,0 +1,388 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  addVideo,
+  fetchTranscript,
+  getAiSettings,
+  listSkills,
+  listVideos,
+  removeVideo,
+  resultsForArticles,
+  setOwnTranscript,
+  type AiResult,
+  type AiSettings,
+  type Skill,
+  type VideoItem,
+} from "../lib/api";
+import { formatTime } from "../lib/format";
+import { localNotReady, notifyResultsChanged, runAny } from "./Ai";
+import ExtLink from "../components/ExtLink";
+
+const LESSONS_SKILL = "Bài học cuộc sống";
+/** AI trong trình duyệt chỉ đọc được chừng này ký tự lời thoại. */
+const WEBLLM_CHARS = 6000;
+
+const SOURCE_LABEL: Record<string, string> = {
+  captions: "phụ đề YouTube",
+  gemini: "AI nghe video",
+  manual: "tự dán",
+};
+
+function download(name: string, text: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function safeName(s: string) {
+  return s.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "video";
+}
+
+export default function Videos() {
+  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [results, setResults] = useState<AiResult[]>([]);
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [settings, setSettings] = useState<AiSettings | null>(null);
+  const [skillId, setSkillId] = useState("");
+  const [links, setLinks] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState<Map<number, string>>(new Map());
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [pasting, setPasting] = useState<{ id: number; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const v = await listVideos();
+      setVideos(v);
+      setResults(await resultsForArticles(v.map((x) => x.article_id)));
+    } catch (e) {
+      setNotice({ kind: "err", text: (e as Error).message });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    reload();
+    getAiSettings().then(setSettings).catch(() => {});
+    listSkills()
+      .then((s) => {
+        setSkills(s);
+        setSkillId((cur) => cur || (s.find((x) => x.name === LESSONS_SKILL) ?? s[0])?.id || "");
+      })
+      .catch(() => {});
+  }, [reload]);
+
+  const byArticle = useMemo(() => {
+    const m = new Map<number, AiResult[]>();
+    for (const r of results) if (r.article_id != null) m.set(r.article_id, [...(m.get(r.article_id) ?? []), r]);
+    return m;
+  }, [results]);
+
+  const skill = skills.find((s) => s.id === skillId);
+  const isWebLLM = settings?.provider === "webllm";
+
+  function setBusyFor(id: number, label: string | null) {
+    setBusy((b) => {
+      const n = new Map(b);
+      if (label) n.set(id, label);
+      else n.delete(id);
+      return n;
+    });
+  }
+
+  async function getTranscript(id: number, quiet = false): Promise<boolean> {
+    setBusyFor(id, "Đang lấy lời thoại…");
+    try {
+      const r = await fetchTranscript(id);
+      if (r.error) {
+        if (!quiet) setNotice({ kind: "err", text: r.error });
+        return false;
+      }
+      setOpen((o) => new Set(o).add(id));
+      return true;
+    } catch (e) {
+      if (!quiet) setNotice({ kind: "err", text: (e as Error).message });
+      return false;
+    } finally {
+      setBusyFor(id, null);
+      await reload();
+    }
+  }
+
+  async function add() {
+    const urls = [...new Set(links.split(/\s+/).map((s) => s.trim()).filter(Boolean))];
+    if (!urls.length) return;
+    setAdding(true);
+    setNotice(null);
+    const added: number[] = [];
+    const errors: string[] = [];
+    for (const u of urls) {
+      try {
+        added.push((await addVideo(u)).article_id);
+      } catch (e) {
+        errors.push(`${u}: ${(e as Error).message}`);
+      }
+    }
+    setLinks("");
+    setAdding(false);
+    await reload();
+    // Tự lấy lời thoại cho các video vừa thêm.
+    let failed = 0;
+    for (const id of added) if (!(await getTranscript(id, true))) failed++;
+    const parts = [`Đã thêm ${added.length} video.`];
+    if (failed) parts.push(`${failed} video chưa lấy được lời thoại: bấm “Lấy lời thoại” để xem lý do, hoặc “Dán lời thoại” để tự dán.`);
+    if (errors.length) parts.push(`Không thêm được: ${errors.join("; ")}`);
+    setNotice({ kind: errors.length || failed ? "err" : "ok", text: parts.join(" ") });
+  }
+
+  async function runSkill(v: VideoItem) {
+    if (!skill) return;
+    const notReady = await localNotReady(settings);
+    if (notReady) {
+      setNotice({ kind: "err", text: notReady });
+      return;
+    }
+    setBusyFor(v.article_id, `Đang chạy “${skill.name}”…`);
+    try {
+      const r = await runAny(settings, skill.id, { article_id: v.article_id });
+      if (r.error) setNotice({ kind: "err", text: r.error });
+      notifyResultsChanged();
+    } catch (e) {
+      setNotice({ kind: "err", text: (e as Error).message });
+    } finally {
+      setBusyFor(v.article_id, null);
+      await reload();
+    }
+  }
+
+  async function savePasted() {
+    if (!pasting) return;
+    try {
+      await setOwnTranscript(pasting.id, pasting.text);
+      setOpen((o) => new Set(o).add(pasting.id));
+      setPasting(null);
+      await reload();
+    } catch (e) {
+      setNotice({ kind: "err", text: (e as Error).message });
+    }
+  }
+
+  async function remove(v: VideoItem) {
+    if (!confirm(`Bỏ video “${v.title}” khỏi danh sách? (Kết quả AI đã có vẫn nằm ở thẻ Kết quả.)`)) return;
+    try {
+      await removeVideo(v.article_id);
+      await reload();
+    } catch (e) {
+      setNotice({ kind: "err", text: (e as Error).message });
+    }
+  }
+
+  const toggleOpen = (id: number) =>
+    setOpen((o) => {
+      const n = new Set(o);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  return (
+    <main className="page">
+      <div>
+        <h1>Lời thoại video</h1>
+        <p className="muted" style={{ margin: "6px 0 0" }}>
+          Lấy lời thoại (transcript) video YouTube, rồi nhờ AI trích ra những bài học cuộc sống để làm chất liệu viết sách hoặc làm video.
+        </p>
+      </div>
+
+      <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <label className="field">
+          Link video YouTube (mỗi dòng một link)
+          <textarea
+            className="textarea"
+            style={{ minHeight: 70 }}
+            placeholder="https://www.youtube.com/watch?v=…"
+            value={links}
+            onChange={(e) => setLinks(e.target.value)}
+          />
+        </label>
+        <div className="row between">
+          <span className="muted small">
+            App thử lấy phụ đề YouTube trước; nếu YouTube chặn thì nhờ Gemini nghe video (cần API key Gemini ở thẻ Xử lý AI → API key).
+          </span>
+          <button className="btn primary" disabled={adding || !links.trim()} onClick={add}>
+            {adding ? "Đang thêm…" : "Thêm video"}
+          </button>
+        </div>
+      </section>
+
+      <section className="panel row" style={{ padding: 14 }}>
+        <label className="row" style={{ gap: 8 }}>
+          <span className="small">Kỹ năng AI</span>
+          <select className="select" value={skillId} onChange={(e) => setSkillId(e.target.value)}>
+            {skills.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="muted small">
+          Sửa nội dung kỹ năng “{LESSONS_SKILL}” ở <a href="#/ai/skills">Xử lý AI → Kỹ năng</a>. Kết quả cũng được lưu ở thẻ{" "}
+          <a href="#/ai/results">Kết quả</a>.
+        </span>
+      </section>
+
+      {notice && (
+        <div className={`notice ${notice.kind}`} role="status">
+          <span style={{ flex: 1 }}>{notice.text}</span>
+          <button className="btn sm" onClick={() => setNotice(null)}>
+            Đóng
+          </button>
+        </div>
+      )}
+
+      {!loading && videos.length === 0 && (
+        <div className="empty">
+          <b>Chưa có video nào</b>
+          Dán link video YouTube vào ô phía trên rồi bấm “Thêm video”.
+        </div>
+      )}
+
+      <section className="list" aria-label="Danh sách video">
+        {videos.map((v) => {
+          const working = busy.get(v.article_id);
+          const res = byArticle.get(v.article_id) ?? [];
+          const isOpen = open.has(v.article_id);
+          const channel = v.summary?.startsWith("Kênh: ") ? v.summary.slice(6) : null;
+          return (
+            <article key={v.article_id} className="video-item panel">
+              <div className="video-top">
+                {v.image_url && (
+                  <a className="video-thumb small-thumb" href={v.url} target="_blank" rel="noopener noreferrer" aria-label={`Xem video: ${v.title}`}>
+                    <img src={v.image_url} alt="" loading="lazy" />
+                    <span className="play" aria-hidden="true">▶</span>
+                  </a>
+                )}
+                <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <ExtLink className="list-title" href={v.url}>
+                    {v.title}
+                  </ExtLink>
+                  <div className="row small" style={{ gap: 8 }}>
+                    {channel && <span style={{ color: "var(--link)", fontWeight: 600 }}>{channel}</span>}
+                    <span className="muted">Thêm lúc {formatTime(v.added_at)}</span>
+                    {v.transcript ? (
+                      <span className="tag green">
+                        Có lời thoại · {SOURCE_LABEL[v.transcript_source ?? ""] ?? "đã lưu"} · {v.transcript.length.toLocaleString("vi-VN")} ký tự
+                      </span>
+                    ) : (
+                      <span className="tag">Chưa có lời thoại</span>
+                    )}
+                  </div>
+                  <div className="row" style={{ gap: 6 }}>
+                    {!v.transcript && (
+                      <button className="btn sm primary" disabled={!!working} onClick={() => getTranscript(v.article_id)}>
+                        Lấy lời thoại
+                      </button>
+                    )}
+                    {v.transcript && (
+                      <button className="btn sm" onClick={() => toggleOpen(v.article_id)}>
+                        {isOpen ? "Ẩn lời thoại" : "Xem lời thoại"}
+                      </button>
+                    )}
+                    <button className="btn sm" onClick={() => setPasting({ id: v.article_id, text: v.transcript_source === "manual" ? v.transcript ?? "" : "" })}>
+                      Dán lời thoại
+                    </button>
+                    <button
+                      className="btn sm green"
+                      disabled={!!working || !v.transcript || !skill}
+                      title={v.transcript ? undefined : "Cần có lời thoại trước"}
+                      onClick={() => runSkill(v)}
+                    >
+                      ✨ {skill?.name ?? "Chạy AI"}
+                    </button>
+                    <button className="btn sm danger" disabled={!!working} onClick={() => remove(v)}>
+                      Bỏ
+                    </button>
+                    {working && <span className="muted small">{working}</span>}
+                  </div>
+                  {isWebLLM && v.transcript && v.transcript.length > WEBLLM_CHARS && (
+                    <div className="small muted">
+                      Lưu ý: AI trong trình duyệt chỉ đọc được khoảng {WEBLLM_CHARS.toLocaleString("vi-VN")} ký tự đầu của lời thoại này (
+                      {Math.round((WEBLLM_CHARS / v.transcript.length) * 100)}%). Video dài nên dùng Gemini, Claude… (thẻ Xử lý AI → API key).
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {pasting?.id === v.article_id && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 180 }}
+                    placeholder="Dán lời thoại của video vào đây (VD: trên YouTube bấm “…” → “Hiện bản chép lời”, chọn hết và sao chép)."
+                    value={pasting.text}
+                    onChange={(e) => setPasting({ id: v.article_id, text: e.target.value })}
+                  />
+                  <div className="row" style={{ gap: 6 }}>
+                    <button className="btn sm primary" onClick={savePasted}>
+                      Lưu lời thoại
+                    </button>
+                    <button className="btn sm" onClick={() => setPasting(null)}>
+                      Hủy
+                    </button>
+                    {v.transcript_source === "manual" && (
+                      <button className="btn sm danger" onClick={() => setPasting({ id: v.article_id, text: "" })}>
+                        Xóa trắng (lưu trống = bỏ lời thoại tự dán)
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {isOpen && v.transcript && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div className="transcript-box">{v.transcript}</div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button className="btn sm" onClick={() => navigator.clipboard?.writeText(v.transcript!)}>
+                      ⧉ Sao chép lời thoại
+                    </button>
+                    <button className="btn sm" onClick={() => download(`${safeName(v.title)} - loi thoai.txt`, `${v.title}\n${v.url}\n\n${v.transcript}`)}>
+                      Tải file .txt
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {res.map((r, i) => (
+                <details key={r.id} className="video-result" open={i === 0}>
+                  <summary>
+                    <span className={`tag ${r.status === "done" ? "green" : "err"}`}>{r.skill_name}</span>{" "}
+                    <span className="muted small">
+                      {formatTime(r.created_at)}
+                      {r.model ? ` · ${r.model}` : ""}
+                    </span>
+                  </summary>
+                  {r.status === "done" ? <div className="output">{r.output}</div> : <div className="err-text">{r.error}</div>}
+                  {r.output && (
+                    <div className="row" style={{ gap: 6, marginTop: 8 }}>
+                      <button className="btn sm" onClick={() => navigator.clipboard?.writeText(`${v.title}\n${v.url}\n\n${r.output}`)}>
+                        ⧉ Sao chép
+                      </button>
+                      <button className="btn sm" onClick={() => download(`${safeName(v.title)} - ${safeName(r.skill_name)}.txt`, `${v.title}\n${v.url}\n\n${r.output}`)}>
+                        Tải file .txt
+                      </button>
+                    </div>
+                  )}
+                </details>
+              ))}
+            </article>
+          );
+        })}
+      </section>
+    </main>
+  );
+}
