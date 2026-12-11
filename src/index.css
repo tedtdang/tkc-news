@@ -304,3 +304,10 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
   .video-top { flex-direction: column; }
   .small-thumb { width: 100%; }
 }
+
+/* Bình luận YouTube */
+.yt-group { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
+.yt-comment { display: flex; flex-direction: column; gap: 4px; }
+.yt-group .yt-comment + .yt-comment { border-top: 1px solid #26262b; padding-top: 10px; }
+.yt-text { white-space: pre-wrap; font-size: 14px; line-height: 1.6; color: #d9d9de; overflow-wrap: anywhere; }
+.yt-video { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

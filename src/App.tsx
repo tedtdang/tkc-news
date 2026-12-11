@@ -7,17 +7,19 @@ import Feed from "./pages/Feed";
 import Sources from "./pages/Sources";
 import Settings from "./pages/Settings";
 import Ai, { type AiTab } from "./pages/Ai";
-import Videos from "./pages/Videos";
+import YouTube, { type YtTab } from "./pages/YouTube";
 import Groups from "./pages/Groups";
 
-type Route = { page: "feed" | "sources" | "settings" | "ai" | "groups" | "videos"; tab: AiTab; groupId: string | null };
+type Route = { page: "feed" | "sources" | "settings" | "ai" | "groups" | "youtube"; tab: AiTab; ytTab: YtTab; groupId: string | null };
 
 function readRoute(): Route {
   const [page, tab] = window.location.hash.replace(/^#\/?/, "").split("/");
   const aiTab: AiTab = tab === "results" || tab === "skills" || tab === "key" || tab === "paste" ? tab : "saved";
   const groupId = page === "groups" && tab ? decodeURIComponent(tab) : null;
-  if (page === "sources" || page === "settings" || page === "ai" || page === "groups" || page === "videos") return { page, tab: aiTab, groupId };
-  return { page: "feed", tab: aiTab, groupId };
+  const ytTab: YtTab = page === "videos" || tab === "transcripts" ? "transcripts" : "comments";
+  if (page === "videos" || page === "youtube") return { page: "youtube", tab: aiTab, ytTab, groupId };
+  if (page === "sources" || page === "settings" || page === "ai" || page === "groups") return { page, tab: aiTab, ytTab, groupId };
+  return { page: "feed", tab: aiTab, ytTab, groupId };
 }
 
 export interface Me {
@@ -85,7 +87,7 @@ export default function App() {
             {link("sources", "#/sources", "Kênh nguồn")}
             {link("ai", "#/ai/saved", "Xử lý AI")}
             {link("groups", "#/groups", "Nhóm tin")}
-            {link("videos", "#/videos", "Lời thoại")}
+            {link("youtube", "#/youtube/comments", "YouTube")}
             {link("settings", "#/settings", "Cài đặt")}
           </nav>
           <div className="spacer" />
@@ -99,7 +101,7 @@ export default function App() {
       {route.page === "sources" && <Sources />}
       {route.page === "ai" && <Ai tab={route.tab} />}
       {route.page === "groups" && <Groups groupId={route.groupId} />}
-      {route.page === "videos" && <Videos />}
+      {route.page === "youtube" && <YouTube tab={route.ytTab} />}
       {route.page === "settings" && <Settings me={me} />}
     </>
   );

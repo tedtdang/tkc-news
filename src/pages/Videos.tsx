@@ -190,15 +190,12 @@ export default function Videos() {
     });
 
   return (
-    <main className="page">
-      <div>
-        <h1>Lời thoại video</h1>
-        <p className="muted" style={{ margin: "6px 0 0" }}>
-          Lấy lời thoại (transcript) video YouTube, rồi nhờ AI trích ra những bài học cuộc sống để làm chất liệu viết sách hoặc làm video.
-        </p>
-      </div>
+    <>
 
       <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <p className="muted small" style={{ margin: 0 }}>
+          Lấy lời thoại (transcript) video YouTube, rồi nhờ AI trích ra những bài học cuộc sống để làm chất liệu viết sách hoặc làm video.
+        </p>
         <label className="field">
           Link video YouTube (mỗi dòng một link)
           <textarea
@@ -383,6 +380,6 @@ export default function Videos() {
           );
         })}
       </section>
-    </main>
+    </>
   );
 }

@@ -165,7 +165,7 @@ export default function Feed() {
   async function toTranscripts(it: FeedItem) {
     try {
       await addVideo(it.url);
-      setNotice({ kind: "ok", text: `Đã đưa “${it.title}” sang thẻ Lời thoại.` });
+      setNotice({ kind: "ok", text: `Đã đưa “${it.title}” sang YouTube → Lời thoại.` });
     } catch (e) {
       setNotice({ kind: "err", text: (e as Error).message });
     }
@@ -415,7 +415,7 @@ export default function Feed() {
             <div className="card-foot">
               <span style={{ flex: 1 }} />
               {isYouTubeUrl(it.url) && (
-                <button className="btn sm" title="Đưa video này sang thẻ Lời thoại để lấy lời thoại và trích bài học" onClick={() => toTranscripts(it)}>
+                <button className="btn sm" title="Đưa video này sang YouTube → Lời thoại để lấy lời thoại và trích bài học" onClick={() => toTranscripts(it)}>
                   📝 Lời thoại
                 </button>
               )}

@@ -343,7 +343,7 @@ export async function saveAiSettings(p: AiSettings) {
 }
 
 export async function listAiKeys(): Promise<AiKey[]> {
-  return check(await supabase.from("ai_keys").select("provider,key_last4,key_saved_at")) as AiKey[];
+  return check(await supabase.from("ai_keys").select("provider,key_last4,key_saved_at").neq("provider", "youtube")) as AiKey[];
 }
 
 export const aiKey = {
@@ -705,4 +705,45 @@ export async function removeVideo(articleId: number) {
 export async function resultsForArticles(ids: number[]): Promise<AiResult[]> {
   if (!ids.length) return [];
   return check(await supabase.from("ai_results").select("*").in("article_id", ids).order("created_at", { ascending: false })) as AiResult[];
+}
+
+// ---------------------------------------------------------------- Bình luận YouTube
+
+export interface YtComment {
+  id: string;
+  video_id: string;
+  video_title: string;
+  author: string;
+  author_url: string | null;
+  text: string;
+  likes: number;
+  published_at: string;
+  is_reply: boolean;
+}
+
+export interface YtCommentsResult {
+  channel: { id: string; title: string };
+  videos_checked: number;
+  videos_no_comments: number;
+  comments: YtComment[];
+  truncated: boolean;
+  units_used: number;
+}
+
+/** 4 ký tự cuối của API key YouTube đã lưu, hoặc null nếu chưa có. */
+export async function youtubeKeyLast4(): Promise<string | null> {
+  const r = check(await supabase.from("ai_keys").select("key_last4").eq("provider", "youtube").maybeSingle()) as { key_last4: string } | null;
+  return r?.key_last4 ?? null;
+}
+
+export function setYoutubeKey(key: string) {
+  return invoke<{ ok: true; last4: string }>("youtube", { action: "set_key", key });
+}
+
+export function deleteYoutubeKey() {
+  return invoke<{ ok: true }>("youtube", { action: "delete_key" });
+}
+
+export function channelComments(channel: string, hours: number, maxVideos: number) {
+  return invoke<YtCommentsResult>("youtube", { action: "comments", channel, hours, max_videos: maxVideos });
 }

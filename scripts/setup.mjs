@@ -95,7 +95,7 @@ await api(`/projects/${ref}/config/auth`, { method: "PATCH", body: JSON.stringif
 console.log("✓ Tắt tự đăng ký");
 
 // 4. Edge Functions
-for (const fn of ["scan", "bootstrap", "admin-users", "ai"]) {
+for (const fn of ["scan", "bootstrap", "admin-users", "ai", "youtube"]) {
   execFileSync("npx", ["supabase", "functions", "deploy", fn, "--project-ref", ref, "--use-api", "--yes"], {
     cwd: root,
     stdio: "inherit",

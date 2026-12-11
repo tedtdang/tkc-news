@@ -1,0 +1,407 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  channelComments,
+  deleteYoutubeKey,
+  listSources,
+  setYoutubeKey,
+  youtubeKeyLast4,
+  type Source,
+  type YtComment,
+  type YtCommentsResult,
+} from "../lib/api";
+import { formatTime } from "../lib/format";
+import { IconSearch } from "../components/Icons";
+
+const PREFS_KEY = "tkc.ytcomments";
+const HOURS = [
+  [6, "6 giờ"],
+  [12, "12 giờ"],
+  [24, "24 giờ"],
+  [48, "2 ngày"],
+  [72, "3 ngày"],
+  [168, "7 ngày"],
+] as const;
+
+type View = "author" | "list";
+type Sort = "length" | "time" | "likes";
+
+interface Prefs {
+  channel: string;
+  hours: number;
+  maxVideos: number;
+}
+
+function loadPrefs(): Prefs {
+  try {
+    return { channel: "", hours: 24, maxVideos: 20, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}") };
+  } catch {
+    return { channel: "", hours: 24, maxVideos: 20 };
+  }
+}
+
+function savePrefs(p: Prefs) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(p));
+  } catch {
+    /* không lưu được thì thôi */
+  }
+}
+
+const videoUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
+const commentUrl = (c: YtComment) => `${videoUrl(c.video_id)}&lc=${encodeURIComponent(c.id)}`;
+
+function csvCell(v: string | number | boolean) {
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function download(name: string, text: string, type: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+interface AuthorGroup {
+  author: string;
+  author_url: string | null;
+  comments: YtComment[];
+  chars: number;
+  likes: number;
+}
+
+export default function YtComments() {
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
+  const [keyLast4, setKeyLast4] = useState<string | null | undefined>(undefined);
+  const [keyInput, setKeyInput] = useState("");
+  const [editingKey, setEditingKey] = useState(false);
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [ytSources, setYtSources] = useState<Source[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<YtCommentsResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<View>("author");
+  const [sort, setSort] = useState<Sort>("length");
+  const [query, setQuery] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    youtubeKeyLast4().then(setKeyLast4).catch(() => setKeyLast4(null));
+    listSources()
+      .then((s) => setYtSources(s.filter((x) => /youtube\.com|youtu\.be/i.test(x.url))))
+      .catch(() => {});
+  }, []);
+
+  function update(p: Partial<Prefs>) {
+    const n = { ...prefs, ...p };
+    setPrefs(n);
+    savePrefs(n);
+  }
+
+  async function saveKey() {
+    setKeyBusy(true);
+    setError(null);
+    try {
+      const r = await setYoutubeKey(keyInput.trim());
+      setKeyLast4(r.last4);
+      setKeyInput("");
+      setEditingKey(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setKeyBusy(false);
+    }
+  }
+
+  async function removeKey() {
+    if (!confirm("Xóa API key YouTube?")) return;
+    try {
+      await deleteYoutubeKey();
+      setKeyLast4(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function fetchComments() {
+    const ch = prefs.channel.trim();
+    if (!ch) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // Chọn kênh từ danh sách Kênh nguồn thì dùng link của kênh đó.
+      const src = ytSources.find((s) => s.name === ch);
+      setResult(await channelComments(src?.url ?? ch, prefs.hours, prefs.maxVideos));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const filtered = useMemo(() => {
+    if (!result) return [];
+    const q = query.trim().toLowerCase();
+    return q ? result.comments.filter((c) => c.text.toLowerCase().includes(q) || c.author.toLowerCase().includes(q)) : result.comments;
+  }, [result, query]);
+
+  const sortComments = useMemo(
+    () => (list: YtComment[]) =>
+      [...list].sort((a, b) =>
+        sort === "length" ? b.text.length - a.text.length : sort === "likes" ? b.likes - a.likes : b.published_at.localeCompare(a.published_at),
+      ),
+    [sort],
+  );
+
+  const groups = useMemo(() => {
+    const m = new Map<string, AuthorGroup>();
+    for (const c of filtered) {
+      const k = c.author_url ?? c.author;
+      const g = m.get(k) ?? { author: c.author, author_url: c.author_url, comments: [], chars: 0, likes: 0 };
+      g.comments.push(c);
+      g.chars += c.text.length;
+      g.likes += c.likes;
+      m.set(k, g);
+    }
+    const list = [...m.values()].map((g) => ({ ...g, comments: sortComments(g.comments) }));
+    return list.sort((a, b) =>
+      sort === "length"
+        ? b.chars - a.chars
+        : sort === "likes"
+          ? b.likes - a.likes
+          : b.comments[0].published_at.localeCompare(a.comments[0].published_at),
+    );
+  }, [filtered, sort, sortComments]);
+
+  const flat = useMemo(() => sortComments(filtered), [filtered, sortComments]);
+
+  function asText(): string {
+    if (view === "author") {
+      return groups
+        .map((g) => [`${g.author} (${g.comments.length} bình luận)`, ...g.comments.map((c) => `- ${c.text.replace(/\s*\n\s*/g, " ")}`)].join("\n"))
+        .join("\n\n");
+    }
+    return flat.map((c) => `${c.author}: ${c.text.replace(/\s*\n\s*/g, " ")}`).join("\n\n");
+  }
+
+  async function copyAll() {
+    await navigator.clipboard?.writeText(asText());
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  function downloadCsv() {
+    const head = ["Người viết", "Link kênh người viết", "Bình luận", "Số ký tự", "Lượt thích", "Thời gian", "Là trả lời", "Video", "Link bình luận"];
+    const rows = flat.map((c) => [c.author, c.author_url ?? "", c.text, c.text.length, c.likes, c.published_at, c.is_reply ? "có" : "", c.video_title, commentUrl(c)]);
+    const csv = "﻿" + [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
+    const name = `binh-luan-${(result?.channel.title ?? "kenh").replace(/[\\/:*?"<>|]+/g, " ").trim()}-${new Date().toISOString().slice(0, 10)}.csv`;
+    download(name, csv, "text/csv;charset=utf-8");
+  }
+
+  const commentBlock = (c: YtComment, showAuthor: boolean) => (
+    <div key={c.id} className="yt-comment">
+      <div className="row small" style={{ gap: 8 }}>
+        {showAuthor &&
+          (c.author_url ? (
+            <a href={c.author_url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 600 }}>
+              {c.author}
+            </a>
+          ) : (
+            <b>{c.author}</b>
+          ))}
+        {c.is_reply && <span className="tag">Trả lời</span>}
+        <span className="muted">{formatTime(c.published_at)}</span>
+        {c.likes > 0 && <span className="muted">♥ {c.likes}</span>}
+        <span className="muted">{c.text.length} ký tự</span>
+        <a className="muted yt-video" href={commentUrl(c)} target="_blank" rel="noopener noreferrer" title="Mở bình luận trên YouTube">
+          ▶ {c.video_title}
+        </a>
+      </div>
+      <div className="yt-text">{c.text}</div>
+    </div>
+  );
+
+  const needKey = keyLast4 === null || editingKey;
+
+  return (
+    <>
+      <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {keyLast4 === undefined ? (
+          <span className="muted small">Đang tải…</span>
+        ) : needKey ? (
+          <>
+            <h2>API key YouTube</h2>
+            <p className="muted small" style={{ margin: 0, lineHeight: 1.6 }}>
+              Lấy bình luận cần một API key YouTube Data API v3 (miễn phí, 10.000 đơn vị mỗi ngày, mỗi lần lấy thường tốn khoảng 30–100 đơn vị). Cách lấy:
+              <br />
+              1. Vào <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud Console → YouTube Data API v3</a>, chọn hoặc tạo một project, bấm <b>Enable</b>.
+              <br />
+              2. Vào <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Credentials</a> → <b>Create credentials → API key</b>, sao chép key (bắt đầu bằng “AIza…”).
+              <br />
+              3. Dán vào ô dưới. Key được cất kín trên máy chủ, chỉ hiện 4 ký tự cuối.
+            </p>
+            <div className="row">
+              <input
+                className="input"
+                style={{ flex: "1 1 280px" }}
+                type="password"
+                autoComplete="off"
+                placeholder="AIza…"
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+              />
+              <button className="btn primary" disabled={keyBusy || !keyInput.trim()} onClick={saveKey}>
+                {keyBusy ? "Đang kiểm tra…" : "Lưu key"}
+              </button>
+              {editingKey && (
+                <button className="btn" onClick={() => setEditingKey(false)}>
+                  Hủy
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="row between">
+            <span className="small">
+              API key YouTube: <span className="code">••••{keyLast4}</span>
+            </span>
+            <div className="row" style={{ gap: 6 }}>
+              <button className="btn sm" onClick={() => setEditingKey(true)}>
+                Đổi key
+              </button>
+              <button className="btn sm danger" onClick={removeKey}>
+                Xóa key
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="row" style={{ alignItems: "flex-end" }}>
+          <label className="field" style={{ flex: "1 1 320px" }}>
+            Kênh YouTube
+            <input
+              className="input"
+              list="yt-channels"
+              placeholder="Link kênh (youtube.com/@tenkenh), @tenkenh, hoặc link một video của kênh"
+              value={prefs.channel}
+              onChange={(e) => update({ channel: e.target.value })}
+              onKeyDown={(e) => e.key === "Enter" && !busy && keyLast4 && fetchComments()}
+            />
+            <datalist id="yt-channels">
+              {ytSources.map((s) => (
+                <option key={s.id} value={s.name} />
+              ))}
+            </datalist>
+          </label>
+          <label className="field">
+            Bình luận trong
+            <select className="select" value={prefs.hours} onChange={(e) => update({ hours: Number(e.target.value) })}>
+              {HOURS.map(([h, l]) => (
+                <option key={h} value={h}>
+                  {l} gần nhất
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Xem ở
+            <select className="select" value={prefs.maxVideos} onChange={(e) => update({ maxVideos: Number(e.target.value) })}>
+              {[10, 20, 50].map((n) => (
+                <option key={n} value={n}>
+                  {n} video mới nhất
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="btn primary" disabled={busy || !keyLast4 || !prefs.channel.trim()} onClick={fetchComments}>
+            {busy ? "Đang lấy…" : "Lấy bình luận"}
+          </button>
+        </div>
+        {ytSources.length > 0 && <span className="muted small">Gõ hoặc chọn tên kênh YouTube đã có trong Kênh nguồn.</span>}
+      </section>
+
+      {error && <div className="notice err">{error}</div>}
+
+      {result && (
+        <>
+          <section className="panel row between" style={{ padding: 14 }}>
+            <div>
+              <b>{result.channel.title}</b>
+              <span className="muted">
+                {" "}
+                · {result.comments.length.toLocaleString("vi-VN")} bình luận · {new Set(result.comments.map((c) => c.author_url ?? c.author)).size.toLocaleString("vi-VN")} người viết · xem {result.videos_checked} video
+                {result.videos_no_comments ? ` (${result.videos_no_comments} video tắt bình luận)` : ""} · tốn {result.units_used} đơn vị
+              </span>
+              {result.truncated && <div className="small" style={{ color: "var(--orange)" }}>Quá nhiều bình luận, chỉ lấy 5.000 bình luận mới nhất. Thử rút ngắn thời gian.</div>}
+            </div>
+            <div className="row" style={{ gap: 6 }}>
+              <button className="btn sm" disabled={!filtered.length} onClick={copyAll}>
+                {copied ? "Đã sao chép ✓" : "⧉ Sao chép tất cả"}
+              </button>
+              <button className="btn sm" disabled={!filtered.length} onClick={downloadCsv}>
+                Tải file CSV (mở bằng Excel / Google Sheets)
+              </button>
+            </div>
+          </section>
+
+          <section className="panel row" style={{ padding: 14 }}>
+            <div className="seg" role="group" aria-label="Cách xem">
+              <button aria-pressed={view === "author"} onClick={() => setView("author")}>
+                Gộp theo người viết
+              </button>
+              <button aria-pressed={view === "list"} onClick={() => setView("list")}>
+                Từng bình luận
+              </button>
+            </div>
+            <select className="select" aria-label="Sắp xếp" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+              <option value="length">Dài nhất trước</option>
+              <option value="time">Mới nhất trước</option>
+              <option value="likes">Nhiều lượt thích nhất</option>
+            </select>
+            <label className="search">
+              <IconSearch style={{ color: "var(--muted)" }} />
+              <span className="sr-only">Tìm trong bình luận</span>
+              <input placeholder="Tìm trong bình luận hoặc tên người viết…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
+          </section>
+
+          {filtered.length === 0 && (
+            <div className="empty">
+              <b>Không có bình luận nào</b>
+              {query ? "Thử từ khóa khác." : "Kênh không có bình luận mới trong khoảng thời gian này. Thử chọn thời gian dài hơn."}
+            </div>
+          )}
+
+          <section className="list" aria-label="Bình luận">
+            {view === "author"
+              ? groups.map((g) => (
+                  <article key={g.author_url ?? g.author} className="panel yt-group">
+                    <div className="row small" style={{ gap: 8 }}>
+                      {g.author_url ? (
+                        <a href={g.author_url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 700, fontSize: 15 }}>
+                          {g.author}
+                        </a>
+                      ) : (
+                        <b style={{ fontSize: 15 }}>{g.author}</b>
+                      )}
+                      <span className="tag">{g.comments.length} bình luận</span>
+                      <span className="muted">{g.chars.toLocaleString("vi-VN")} ký tự</span>
+                      {g.likes > 0 && <span className="muted">♥ {g.likes}</span>}
+                    </div>
+                    {g.comments.map((c) => commentBlock(c, false))}
+                  </article>
+                ))
+              : flat.map((c) => (
+                  <article key={c.id} className="panel yt-group">
+                    {commentBlock(c, true)}
+                  </article>
+                ))}
+          </section>
+        </>
+      )}
+    </>
+  );
+}
