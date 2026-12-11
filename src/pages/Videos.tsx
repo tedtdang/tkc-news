@@ -5,6 +5,7 @@ import {
   getAiSettings,
   listSkills,
   listVideos,
+  markVideoOnDrive,
   removeVideo,
   resultsForArticles,
   setOwnTranscript,
@@ -18,6 +19,7 @@ import SavedChannels from "../components/SavedChannels";
 import { formatTime } from "../lib/format";
 import { localNotReady, notifyResultsChanged, runAny } from "./Ai";
 import ExtLink from "../components/ExtLink";
+import { saveToDrive } from "../lib/gdrive";
 
 const LESSONS_SKILL = "Bài học cuộc sống";
 /** AI trong trình duyệt chỉ đọc được chừng này ký tự lời thoại. */
@@ -35,6 +37,29 @@ function download(name: string, text: string) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function escapeHtml(s: string) {
+  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+}
+
+function channelOf(v: VideoItem) {
+  return v.channel_name ?? (v.summary?.startsWith("Kênh: ") ? v.summary.slice(6) : null);
+}
+
+/** Lời thoại thành trang HTML để Google tự chuyển sang Google Docs. */
+function transcriptHtml(v: VideoItem) {
+  const meta = [
+    channelOf(v) ? `Kênh: ${channelOf(v)}` : "",
+    v.published_at ? `Đăng: ${formatTime(v.published_at)}` : "",
+    `Lưu lúc: ${formatTime(new Date().toISOString())}`,
+  ].filter(Boolean);
+  const paras = (v.transcript ?? "")
+    .trim()
+    .split(/\n{2,}/)
+    .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(v.title)}</title></head><body><h1>${escapeHtml(v.title)}</h1><p><a href="${escapeHtml(v.url)}">${escapeHtml(v.url)}</a></p><p>${meta.map(escapeHtml).join("<br>")}</p><hr>${paras}</body></html>`;
 }
 
 function safeName(s: string) {
@@ -56,6 +81,7 @@ export default function Videos() {
   const [notice, setNotice] = useState<{ kind: "ok" | "err" | "info"; text: string } | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [batch, setBatch] = useState<string | null>(null);
+  const [driveBusy, setDriveBusy] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -227,6 +253,44 @@ export default function Videos() {
     });
   }
 
+  /** Lưu lời thoại một video thành Google Docs: TKC News / Lời thoại YouTube / <kênh>. */
+  async function videoToDrive(v: VideoItem) {
+    const day = (v.published_at ?? v.added_at).slice(0, 10);
+    const link = await saveToDrive({
+      folder: ["Lời thoại YouTube", safeName(channelOf(v) ?? "Khác")],
+      name: `${day} - ${safeName(v.title)}`,
+      content: transcriptHtml(v),
+      as: "doc",
+    });
+    await markVideoOnDrive(v.article_id, link);
+  }
+
+  async function saveToDriveMany(list: VideoItem[]) {
+    if (!list.length) return;
+    setNotice(null);
+    let ok = 0;
+    const errs: string[] = [];
+    for (let i = 0; i < list.length; i++) {
+      setDriveBusy(list.length > 1 ? `Đang lưu lên Drive ${i + 1}/${list.length}…` : "Đang lưu lên Drive…");
+      try {
+        await videoToDrive(list[i]);
+        ok++;
+      } catch (e) {
+        errs.push(`${list[i].title}: ${(e as Error).message}`);
+        // Lỗi đăng nhập/cài đặt thì dừng luôn, không thử các video còn lại.
+        if (/Client ID|đăng nhập|cửa sổ|Drive API|không cho phép/i.test((e as Error).message)) break;
+      }
+    }
+    setDriveBusy(null);
+    await reload();
+    setNotice({
+      kind: errs.length ? "err" : "ok",
+      text:
+        (ok ? `Đã lưu lời thoại của ${ok} video lên Google Drive (thư mục TKC News / Lời thoại YouTube / tên kênh).` : "") +
+        (errs.length ? ` Lỗi: ${errs.join("; ")}` : ""),
+    });
+  }
+
   const togglePick = (id: number) =>
     setPicked((p) => {
       const n = new Set(p);
@@ -234,6 +298,7 @@ export default function Videos() {
       else n.add(id);
       return n;
     });
+  const notOnDrive = videos.filter((v) => v.transcript && !v.drive_url);
   const noResult = videos.filter((v) => !(byArticle.get(v.article_id) ?? []).some((r) => r.status === "done" && r.skill_id === skillId));
 
   async function savePasted() {
@@ -249,7 +314,7 @@ export default function Videos() {
   }
 
   async function remove(v: VideoItem) {
-    if (!confirm(`Bỏ video “${v.title}” khỏi danh sách? (Kết quả AI đã có vẫn nằm ở thẻ Kết quả.)`)) return;
+    if (!confirm(`Bỏ video “${v.title}” khỏi danh sách? Lời thoại sẽ không còn trong app${v.drive_url ? " (bản trên Google Drive vẫn giữ nguyên)" : ""}; kết quả AI vẫn nằm ở Thư viện bài học.`)) return;
     try {
       await removeVideo(v.article_id);
       await reload();
@@ -328,7 +393,16 @@ export default function Videos() {
           <button className="btn sm green" disabled={!!batch || !picked.size || !skill} onClick={runPicked}>
             ✨ Chạy cho {picked.size} video đã chọn
           </button>
+          <button
+            className="btn sm"
+            disabled={!!driveBusy || !notOnDrive.length}
+            title="Lưu mỗi video thành một file Google Docs trên Drive của bạn"
+            onClick={() => saveToDriveMany(notOnDrive)}
+          >
+            📁 Lưu lời thoại chưa lưu lên Drive ({notOnDrive.length})
+          </button>
           {batch && <span className="muted small">{batch}</span>}
+          {driveBusy && <span className="muted small">{driveBusy}</span>}
         </section>
       )}
 
@@ -353,7 +427,7 @@ export default function Videos() {
           const working = busy.get(v.article_id);
           const res = byArticle.get(v.article_id) ?? [];
           const isOpen = open.has(v.article_id);
-          const channel = v.channel_name ?? (v.summary?.startsWith("Kênh: ") ? v.summary.slice(6) : null);
+          const channel = channelOf(v);
           return (
             <article key={v.article_id} className="video-item panel">
               <div className="video-top">
@@ -415,6 +489,17 @@ export default function Videos() {
                     >
                       ✨ {skill?.name ?? "Chạy AI"}
                     </button>
+                    {v.drive_url ? (
+                      <a className="btn sm" href={v.drive_url} target="_blank" rel="noopener noreferrer" title={v.drive_saved_at ? `Lưu lúc ${formatTime(v.drive_saved_at)}` : undefined}>
+                        📁 Mở trên Drive
+                      </a>
+                    ) : (
+                      v.transcript && (
+                        <button className="btn sm" disabled={!!driveBusy} onClick={() => saveToDriveMany([v])}>
+                          📁 Lưu lên Drive
+                        </button>
+                      )
+                    )}
                     <button className="btn sm danger" disabled={!!working} onClick={() => remove(v)}>
                       Bỏ
                     </button>

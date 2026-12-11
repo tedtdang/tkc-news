@@ -113,8 +113,8 @@ async function ensureFolder(path: string[]): Promise<string> {
  * Tải nội dung lên Drive. `as` = "sheet" (từ CSV) hoặc "doc" (từ HTML) để Google tự chuyển thành
  * Google Sheets / Google Docs. Trả về link mở file.
  */
-export async function saveToDrive(opts: { folder: string; name: string; content: string; as: "sheet" | "doc" }): Promise<string> {
-  const folderId = await ensureFolder([ROOT_FOLDER, opts.folder]);
+export async function saveToDrive(opts: { folder: string | string[]; name: string; content: string; as: "sheet" | "doc" }): Promise<string> {
+  const folderId = await ensureFolder([ROOT_FOLDER, ...(Array.isArray(opts.folder) ? opts.folder : [opts.folder])]);
   const meta = {
     name: opts.name,
     parents: [folderId],

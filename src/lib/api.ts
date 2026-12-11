@@ -691,6 +691,9 @@ export interface VideoItem {
   auto: boolean;
   transcript_error: string | null;
   channel_name: string | null;
+  /** Link Google Docs nếu lời thoại đã được lưu lên Drive. */
+  drive_url: string | null;
+  drive_saved_at: string | null;
 }
 
 export async function listVideos(): Promise<VideoItem[]> {
@@ -708,6 +711,10 @@ export function fetchTranscript(articleId: number) {
 /** Tự dán lời thoại (null = bỏ lời thoại tự dán). */
 export async function setOwnTranscript(articleId: number, text: string | null) {
   check(await supabase.from("video_items").update({ transcript: text?.trim() || null }).eq("article_id", articleId));
+}
+
+export async function markVideoOnDrive(articleId: number, url: string) {
+  check(await supabase.from("video_items").update({ drive_url: url, drive_saved_at: new Date().toISOString() }).eq("article_id", articleId));
 }
 
 export async function removeVideo(articleId: number) {

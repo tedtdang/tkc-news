@@ -375,7 +375,7 @@ function GoogleDriveAdmin() {
     <form className="panel" onSubmit={save} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <h2>Google Drive (quản trị viên)</h2>
       <p className="muted" style={{ margin: 0 }}>
-        Để mọi người lưu bình luận và bài học lên Google Drive của chính họ, app cần một “OAuth Client ID” loại <b>Web application</b>. Client ID không
+        Để mọi người lưu lời thoại video và bài học lên Google Drive của chính họ, app cần một “OAuth Client ID” loại <b>Web application</b>. Client ID không
         phải bí mật. App chỉ xin quyền thấy những file do chính app tạo ra, không đọc được file khác trong Drive.
       </p>
       <ol className="small" style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 4 }}>

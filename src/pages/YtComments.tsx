@@ -14,7 +14,6 @@ import {
 } from "../lib/api";
 import { formatTime } from "../lib/format";
 import { IconSearch } from "../components/Icons";
-import { saveToDrive } from "../lib/gdrive";
 
 const PREFS_KEY = "tkc.ytcomments";
 const HOURS = [
@@ -141,8 +140,6 @@ export default function YtComments() {
   const [hideReplies, setHideReplies] = useState(false);
   const [hideOwner, setHideOwner] = useState(true);
   const [videoFilter, setVideoFilter] = useState("");
-  const [driveBusy, setDriveBusy] = useState(false);
-  const [driveLink, setDriveLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<YtCommentsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -231,7 +228,6 @@ export default function YtComments() {
       setResult(await channelComments(channelUrl(ch), prefs.hours, prefs.maxVideos, prefs.mode));
       setPicked(new Set());
       setVideoFilter("");
-      setDriveLink(null);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -373,24 +369,6 @@ export default function YtComments() {
 
   function downloadCsv(onlyPicked = false) {
     download(`${fileBase()}.csv`, "﻿" + buildCsv(onlyPicked), "text/csv;charset=utf-8");
-  }
-
-  async function toDrive(onlyPicked: boolean) {
-    setDriveBusy(true);
-    setError(null);
-    try {
-      const link = await saveToDrive({
-        folder: "Bình luận YouTube",
-        name: `${fileBase()}${onlyPicked ? " (đã chọn)" : ""}`,
-        content: buildCsv(onlyPicked),
-        as: "sheet",
-      });
-      setDriveLink(link);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setDriveBusy(false);
-    }
   }
 
   const commentBlock = (c: YtComment, showAuthor: boolean) => (
@@ -597,9 +575,6 @@ export default function YtComments() {
               {result.note && <div className="small" style={{ color: "var(--orange)" }}>{result.note}</div>}
             </div>
             <div className="row" style={{ gap: 6 }}>
-              <button className="btn sm green" disabled={!filtered.length || driveBusy} onClick={() => toDrive(false)} title="Lưu các bình luận đang hiện thành một file Google Sheets trong thư mục TKC News / Bình luận YouTube">
-                {driveBusy ? "Đang lưu…" : "Lưu lên Google Drive"}
-              </button>
               <button className="btn sm" disabled={!filtered.length} onClick={copyAll}>
                 {copied ? "Đã sao chép ✓" : "⧉ Sao chép tất cả"}
               </button>
@@ -668,18 +643,6 @@ export default function YtComments() {
             </div>
           </section>
 
-          {driveLink && (
-            <div className="notice ok" role="status">
-              <span style={{ flex: 1 }}>Đã lưu lên Google Drive (thư mục TKC News / Bình luận YouTube).</span>
-              <a className="btn sm" href={driveLink} target="_blank" rel="noopener noreferrer">
-                Mở file
-              </a>
-              <button className="btn sm" onClick={() => setDriveLink(null)}>
-                Đóng
-              </button>
-            </div>
-          )}
-
           <section className="panel row yt-pickbar" style={{ padding: 12 }}>
             <label className="check">
               <input type="checkbox" checked={allVisiblePicked} onChange={() => togglePick(flat.map((c) => c.id), !allVisiblePicked)} />
@@ -700,9 +663,6 @@ export default function YtComments() {
             </button>
             <button className="btn sm" disabled={!pickedList.length || !fields.length} onClick={() => downloadCsv(true)}>
               Tải CSV đã chọn
-            </button>
-            <button className="btn sm" disabled={!pickedList.length || !fields.length || driveBusy} onClick={() => toDrive(true)}>
-              Lưu phần đã chọn lên Drive
             </button>
             {pickedList.length > 0 && (
               <button className="btn sm" onClick={() => setPicked(new Set())}>
