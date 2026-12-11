@@ -2,8 +2,10 @@
 //   set_key    – kiểm tra rồi cất API key YouTube vào Vault
 //   delete_key – xóa API key YouTube
 //   comments   – lấy bình luận N giờ gần nhất của một kênh
+//   latest_videos – N video mới nhất của một kênh (có key thì dùng YouTube API, không thì đọc RSS của kênh)
 import { adminClient, callerUser, corsHeaders, json } from "../_shared/http.ts";
-import { checkKey, fetchChannelComments, makeGetter, parseChannelInput, YtError } from "../_shared/ytcomments.ts";
+import { checkKey, fetchChannelComments, fetchLatestVideos, makeGetter, parseChannelInput, YtError } from "../_shared/ytcomments.ts";
+import { collectSource } from "../_shared/collect.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -40,6 +42,34 @@ Deno.serve(async (req) => {
         const maxVideos = Math.max(1, Math.min(50, Number(body.max_videos) || 20));
         const result = await fetchChannelComments(makeGetter(key as string), query, { hours, maxVideos });
         return json(result);
+      }
+
+      case "latest_videos": {
+        const query = parseChannelInput(String(body.channel ?? ""));
+        if (!query) return json({ error: "Không hiểu link kênh. Dán link trang kênh (VD: https://www.youtube.com/@tenkenh)." }, 400);
+        const count = Math.max(1, Math.min(50, Math.round(Number(body.count) || 1)));
+        const { data: key } = await admin.rpc("ai_get_key", { p_user: user.id, p_provider: "youtube" });
+        if (key) {
+          const r = await fetchLatestVideos(makeGetter(key as string), query, count);
+          return json({
+            channel: r.channel,
+            videos: r.videos.map((v) => ({ url: `https://www.youtube.com/watch?v=${v.id}`, title: v.title, published_at: v.published_at })),
+            via: "api",
+          });
+        }
+        // Không có API key YouTube: đọc RSS của kênh (tối đa 15 video mới nhất).
+        if (query.kind === "video" || query.kind === "username") {
+          return json({ error: "Với link dạng này cần API key YouTube (thẻ Bình luận). Hoặc dán link trang kênh dạng youtube.com/@tenkenh." }, 400);
+        }
+        const url = query.kind === "id"
+          ? `https://www.youtube.com/feeds/videos.xml?channel_id=${query.value}`
+          : `https://www.youtube.com/${query.value}`;
+        const r = await collectSource({ url, method: "auto", feed_url: null });
+        const videos = [...r.items]
+          .sort((a, b) => (b.published_at ?? "").localeCompare(a.published_at ?? ""))
+          .slice(0, Math.min(count, 15))
+          .map((i) => ({ url: i.url, title: i.title, published_at: i.published_at }));
+        return json({ channel: { id: null, title: r.title ?? query.value }, videos, via: "rss", capped: count > 15 });
       }
 
       default:

@@ -11,8 +11,10 @@ import {
   type AiResult,
   type AiSettings,
   type Skill,
+  type LatestVideos,
   type VideoItem,
 } from "../lib/api";
+import SavedChannels from "../components/SavedChannels";
 import { formatTime } from "../lib/format";
 import { localNotReady, notifyResultsChanged, runAny } from "./Ai";
 import ExtLink from "../components/ExtLink";
@@ -116,6 +118,27 @@ export default function Videos() {
   async function add() {
     const urls = [...new Set(links.split(/\s+/).map((s) => s.trim()).filter(Boolean))];
     if (!urls.length) return;
+    await addUrls(urls);
+    setLinks("");
+  }
+
+  /** Video lấy từ kênh đã lưu: bỏ qua video đã có trong danh sách. */
+  async function fromChannel(r: LatestVideos, channelName: string) {
+    const have = new Set(videos.map((v) => v.url));
+    const fresh = r.videos.filter((v) => !have.has(v.url)).map((v) => v.url);
+    const already = r.videos.length - fresh.length;
+    const extra = [
+      already ? `${already} video đã có sẵn trong danh sách.` : "",
+      r.capped ? "Chưa có API key YouTube nên chỉ lấy được tối đa 15 video mới nhất." : "",
+    ].filter(Boolean).join(" ");
+    if (!fresh.length) {
+      setNotice({ kind: "info", text: `${channelName}: không có video mới. ${extra}` });
+      return;
+    }
+    await addUrls(fresh, `${channelName}: `, extra);
+  }
+
+  async function addUrls(urls: string[], prefix = "", extra = "") {
     setAdding(true);
     setNotice(null);
     const added: number[] = [];
@@ -127,13 +150,14 @@ export default function Videos() {
         errors.push(`${u}: ${(e as Error).message}`);
       }
     }
-    setLinks("");
     setAdding(false);
     await reload();
     // Tự lấy lời thoại cho các video vừa thêm.
     let failed = 0;
     for (const id of added) if (!(await getTranscript(id, true))) failed++;
-    const parts = [`Đã thêm ${added.length} video.`];
+    setNotice({ kind: "info", text: `${prefix}Đã thêm ${added.length} video, đang lấy lời thoại…` });
+    const parts = [`${prefix}Đã thêm ${added.length} video.`];
+    if (extra) parts.push(extra);
     if (failed) parts.push(`${failed} video chưa lấy được lời thoại: bấm “Lấy lời thoại” để xem lý do, hoặc “Dán lời thoại” để tự dán.`);
     if (errors.length) parts.push(`Không thêm được: ${errors.join("; ")}`);
     setNotice({ kind: errors.length || failed ? "err" : "ok", text: parts.join(" ") });
@@ -191,6 +215,8 @@ export default function Videos() {
 
   return (
     <>
+
+      <SavedChannels busy={adding || busy.size > 0} onVideos={fromChannel} />
 
       <section className="panel" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <p className="muted small" style={{ margin: 0 }}>

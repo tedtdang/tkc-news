@@ -315,3 +315,6 @@ h2.day { margin: 8px 4px 0; font-size: 14px; color: var(--text-2); }
 @media (min-width: 900px) { .yt-pickbar { position: sticky; top: 72px; z-index: 5; } }
 .yt-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; flex-basis: 100%; order: 10; padding-top: 4px; }
 .yt-fields .check { min-height: 32px; }
+.saved-channels { display: flex; flex-direction: column; gap: 6px; }
+.saved-channel { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid #26262b; border-radius: 10px; background: #111113; }
+.saved-channel .name { flex: 1 1 200px; min-width: 0; font-weight: 600; }

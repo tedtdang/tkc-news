@@ -747,3 +747,40 @@ export function deleteYoutubeKey() {
 export function channelComments(channel: string, hours: number, maxVideos: number) {
   return invoke<YtCommentsResult>("youtube", { action: "comments", channel, hours, max_videos: maxVideos });
 }
+
+// ---------------------------------------------------------------- Kênh YouTube đã lưu (thẻ Lời thoại)
+
+export interface SavedChannel {
+  id: string;
+  name: string;
+  url: string;
+  video_count: number;
+  created_at: string;
+}
+
+export async function listSavedChannels(): Promise<SavedChannel[]> {
+  return check(await supabase.from("yt_channels").select("id,name,url,video_count,created_at").order("name")) as SavedChannel[];
+}
+
+export async function saveChannel(name: string, url: string, videoCount = 1): Promise<void> {
+  check(await supabase.from("yt_channels").upsert({ name, url, video_count: videoCount }, { onConflict: "user_id,url" }));
+}
+
+export async function updateSavedChannel(id: string, patch: Partial<Pick<SavedChannel, "name" | "video_count">>) {
+  check(await supabase.from("yt_channels").update(patch).eq("id", id));
+}
+
+export async function deleteSavedChannel(id: string) {
+  check(await supabase.from("yt_channels").delete().eq("id", id));
+}
+
+export interface LatestVideos {
+  channel: { id: string | null; title: string };
+  videos: { url: string; title: string; published_at: string | null }[];
+  via: "api" | "rss";
+  capped?: boolean;
+}
+
+export function latestVideos(channel: string, count: number) {
+  return invoke<LatestVideos>("youtube", { action: "latest_videos", channel, count });
+}

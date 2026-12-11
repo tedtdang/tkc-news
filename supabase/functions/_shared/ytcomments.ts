@@ -102,23 +102,11 @@ export async function checkKey(get: Getter): Promise<void> {
   if (r.status !== 200) throw new YtError(friendlyYtError(r.status, r.body));
 }
 
-export async function fetchChannelComments(
-  get: Getter,
-  query: ChannelQuery,
-  opts: { hours: number; maxVideos: number; maxComments?: number; now?: number },
-): Promise<CommentsResult> {
-  let units = 0;
-  const call = async (path: string, params: Record<string, string>) => {
-    units++;
-    return await get(path, params);
-  };
-  const must = async (path: string, params: Record<string, string>) => {
-    const r = await call(path, params);
-    if (r.status !== 200) throw new YtError(friendlyYtError(r.status, r.body));
-    // deno-lint-ignore no-explicit-any
-    return r.body as any;
-  };
+// deno-lint-ignore no-explicit-any
+type Must = (path: string, params: Record<string, string>) => Promise<any>;
 
+/** Tìm kênh và các video mới nhất của kênh (mới nhất trước). */
+async function channelAndVideos(must: Must, query: ChannelQuery, maxVideos: number) {
   // 1. Tìm kênh.
   let chParams: Record<string, string>;
   if (query.kind === "video") {
@@ -136,22 +124,53 @@ export async function fetchChannelComments(
   if (!uploads) throw new YtError("Kênh này không có video công khai.");
 
   // 2. Các video mới nhất của kênh.
-  const videos: { id: string; title: string }[] = [];
+  const videos: { id: string; title: string; published_at: string | null }[] = [];
   let pageToken = "";
-  while (videos.length < opts.maxVideos) {
+  while (videos.length < maxVideos) {
     const pl = await must("playlistItems", {
       part: "snippet",
       playlistId: uploads,
-      maxResults: String(Math.min(50, opts.maxVideos - videos.length)),
+      maxResults: String(Math.min(50, maxVideos - videos.length)),
       ...(pageToken ? { pageToken } : {}),
     });
     for (const it of pl.items ?? []) {
       const id = it.snippet?.resourceId?.videoId;
-      if (id) videos.push({ id, title: it.snippet?.title ?? id });
+      if (id) videos.push({ id, title: it.snippet?.title ?? id, published_at: it.snippet?.publishedAt ?? null });
     }
     pageToken = pl.nextPageToken ?? "";
     if (!pageToken || !(pl.items ?? []).length) break;
   }
+  return { channel: { id: channel.id as string, title: (channel.snippet?.title ?? channel.id) as string }, videos };
+}
+
+function counted(get: Getter) {
+  const st = { units: 0 };
+  const call = async (path: string, params: Record<string, string>) => {
+    st.units++;
+    return await get(path, params);
+  };
+  const must: Must = async (path, params) => {
+    const r = await call(path, params);
+    if (r.status !== 200) throw new YtError(friendlyYtError(r.status, r.body));
+    return r.body;
+  };
+  return { st, call, must };
+}
+
+/** N video mới nhất của một kênh. */
+export async function fetchLatestVideos(get: Getter, query: ChannelQuery, n: number) {
+  const { st, must } = counted(get);
+  const r = await channelAndVideos(must, query, n);
+  return { ...r, units_used: st.units };
+}
+
+export async function fetchChannelComments(
+  get: Getter,
+  query: ChannelQuery,
+  opts: { hours: number; maxVideos: number; maxComments?: number; now?: number },
+): Promise<CommentsResult> {
+  const { st, call, must } = counted(get);
+  const { channel, videos } = await channelAndVideos(must, query, opts.maxVideos);
 
   // 3. Bình luận mới hơn mốc thời gian.
   const now = opts.now ?? Date.now();
@@ -224,11 +243,11 @@ export async function fetchChannelComments(
 
   comments.sort((a, b) => b.published_at.localeCompare(a.published_at));
   return {
-    channel: { id: channel.id, title: channel.snippet?.title ?? channel.id },
+    channel,
     videos_checked: videos.length,
     videos_no_comments: noComments,
     comments: comments.slice(0, maxComments),
     truncated,
-    units_used: units,
+    units_used: st.units,
   };
 }
