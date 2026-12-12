@@ -44,7 +44,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* ------------------------------------------------------------------ Header */
 .topbar { border-bottom: 1px solid #222226; background: var(--bar); position: sticky; top: 0; z-index: 10; }
 .topbar-inner { max-width: 1360px; margin: 0 auto; padding: 12px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; }
-.brand { font-weight: 800; font-size: 18px; letter-spacing: -0.01em; }
+.brand { font-weight: 800; font-size: 18px; letter-spacing: -0.01em; display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+.brand:hover { color: inherit; }
+.brand img { width: 30px; height: 30px; border-radius: 50%; flex: none; }
+.auth-logo { width: 100%; height: auto; background: #fff; border-radius: 14px; padding: 12px 16px; }
 .nav { display: flex; flex-wrap: wrap; gap: 4px; }
 .nav a { padding: 10px 14px; border-radius: 10px; color: #b4b4ba; text-decoration: none; font-weight: 500; }
 .nav a:hover { background: #17171a; color: var(--text); }
@@ -362,7 +365,7 @@ html[data-theme="noel"] .topbar {
   background-position: bottom;
   background-color: var(--bar);
 }
-html[data-theme="noel"] .brand { color: #f2c46d; }
+html[data-theme="noel"] .brand, html[data-theme="noel"] .brand:hover { color: #f2c46d; }
 html[data-theme="noel"] .nav a { color: #c6cfc3; }
 html[data-theme="noel"] .nav a:hover { background: #132a20; }
 html[data-theme="noel"] .nav a[aria-current="page"],

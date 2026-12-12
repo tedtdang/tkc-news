@@ -90,9 +90,10 @@ export default function App() {
     <>
       <header className="topbar">
         <div className="topbar-inner">
-          <div className="brand">
-            {theme.noel && <span aria-hidden="true">🎄 </span>}TKC News
-          </div>
+          <a className="brand" href="#/">
+            <img src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" width={30} height={30} />
+            TKC News
+          </a>
           <nav className="nav" aria-label="Trang">
             {link("feed", "#/", "Tin tức")}
             {link("sources", "#/sources", "Kênh nguồn")}

@@ -36,6 +36,7 @@ export default function Login() {
   return (
     <div className="auth-wrap">
       <form className="auth panel" onSubmit={submit}>
+        <img className="auth-logo" src={`${import.meta.env.BASE_URL}logo.png`} alt="The King Channel" width={720} height={446} />
         <div>
           <div className="muted small">TKC News</div>
           <h1>{needsSetup ? "Tạo tài khoản quản trị" : "Đăng nhập"}</h1>
