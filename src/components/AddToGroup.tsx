@@ -5,8 +5,11 @@ import { addToGroupByName, listGroups, type GroupableNews, type NewsGroup } from
 export default function AddToGroup({
   items,
   onDone,
+  removeFromFeed = false,
 }: {
   items: GroupableNews[];
+  /** Xóa tin gốc khỏi Tin tức sau khi đã vào nhóm. */
+  removeFromFeed?: boolean;
   onDone: (r: { ok: boolean; text: string }) => void;
 }) {
   const [groups, setGroups] = useState<NewsGroup[]>([]);
@@ -25,11 +28,14 @@ export default function AddToGroup({
     if (!items.length) return;
     setBusy(true);
     try {
-      const r = await addToGroupByName(name, items);
+      const r = await addToGroupByName(name, items, { removeFromFeed });
       const skipped = items.length - r.added;
       onDone({
         ok: true,
-        text: `Đã thêm ${r.added} tin vào nhóm “${r.group}”` + (skipped ? ` (${skipped} tin đã có sẵn trong nhóm).` : "."),
+        text:
+          `Đã thêm ${r.added} tin vào nhóm “${r.group}”` +
+          (skipped ? ` (${skipped} tin đã có sẵn trong nhóm).` : ".") +
+          (r.removed ? ` Đã xóa ${r.removed} tin gốc khỏi Tin tức (bản trong nhóm vẫn giữ).` : ""),
       });
       setName("");
       listGroups().then(setGroups).catch(() => {});

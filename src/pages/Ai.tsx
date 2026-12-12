@@ -269,8 +269,12 @@ function SavedTab({ skills, settings, keys, shared }: { skills: Skill[]; setting
         <div className="row">
           <span className="small muted">Hoặc gom {chosen.length} tin đã chọn vào nhóm:</span>
           <AddToGroup
+            removeFromFeed
             items={chosen.map((i) => ({ article_id: i.article_id, source_name: i.source_name, title: i.title, url: i.url, published_at: i.published_at ?? i.ts }))}
-            onDone={(r) => setNotice({ kind: r.ok ? "ok" : "err", text: r.text })}
+            onDone={(r) => {
+              setNotice({ kind: r.ok ? "ok" : "err", text: r.text });
+              if (r.ok) reload();
+            }}
           />
         </div>
       )}

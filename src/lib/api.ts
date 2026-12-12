@@ -482,8 +482,15 @@ export async function deleteGroup(id: string) {
   check(await supabase.from("news_groups").delete().eq("id", id));
 }
 
-/** Thêm tin vào nhóm theo tên: có nhóm cùng tên thì dùng, chưa có thì tạo mới. Trả về số tin mới thêm. */
-export async function addToGroupByName(name: string, items: GroupableNews[]): Promise<{ group: string; added: number }> {
+/**
+ * Thêm tin vào nhóm theo tên: có nhóm cùng tên thì dùng, chưa có thì tạo mới. Trả về số tin mới thêm.
+ * removeFromFeed: bản trong nhóm được giữ lại, còn tin gốc thì xóa khỏi Tin tức (và mục Tin đã lưu).
+ */
+export async function addToGroupByName(
+  name: string,
+  items: GroupableNews[],
+  opts: { removeFromFeed?: boolean } = {},
+): Promise<{ group: string; added: number; removed: number }> {
   const clean = name.trim();
   if (!clean) throw new Error("Hãy nhập tên nhóm.");
   const existing = (await listGroups()).find((g) => g.name.trim().toLowerCase() === clean.toLowerCase());
@@ -502,7 +509,16 @@ export async function addToGroupByName(name: string, items: GroupableNews[]): Pr
     .select("article_id");
   const inserted = check(res) as { article_id: number }[];
   await supabase.from("news_groups").update({ updated_at: new Date().toISOString() }).eq("id", group.id);
-  return { group: group.name, added: inserted.length };
+  let removed = 0;
+  if (opts.removeFromFeed && items.length) {
+    const del = await supabase
+      .from("feed_items")
+      .delete()
+      .in("article_id", [...new Set(items.map((i) => i.article_id))])
+      .select("article_id");
+    removed = new Set((check(del) as { article_id: number }[]).map((r) => r.article_id)).size;
+  }
+  return { group: group.name, added: inserted.length, removed };
 }
 
 export async function listGroupItems(groupId: string): Promise<GroupItem[]> {

@@ -325,14 +325,18 @@ export default function Feed() {
                 Chuyển {picked.size} tin sang Xử lý AI
               </button>
               <AddToGroup
+                removeFromFeed
                 items={items
                   .filter((i) => picked.has(keyOf(i)))
                   .map((i) => ({ article_id: i.article_id, source_name: i.source_name, title: i.title, url: i.url, published_at: i.published_at ?? i.ts }))}
                 onDone={(r) => {
                   setNotice({ kind: r.ok ? "ok" : "err", text: r.text });
                   if (r.ok) {
+                    // Tin đã vào nhóm bị xóa khỏi Tin tức: bỏ khỏi danh sách đang hiện.
+                    const gone = new Set(items.filter((i) => picked.has(keyOf(i))).map((i) => i.article_id));
+                    setItems((xs) => xs.filter((x) => !gone.has(x.article_id)));
                     setPicked(new Set());
-                    groupNamesByArticle(items.map((i) => i.article_id)).then(setGroupTags).catch(() => {});
+                    refreshStats();
                   }
                 }}
               />
