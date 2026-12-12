@@ -9,6 +9,8 @@ import Settings from "./pages/Settings";
 import Ai, { type AiTab } from "./pages/Ai";
 import YouTube, { type YtTab } from "./pages/YouTube";
 import Groups from "./pages/Groups";
+import Snow from "./components/Snow";
+import { useTheme } from "./lib/theme";
 
 type Route = { page: "feed" | "sources" | "settings" | "ai" | "groups" | "youtube"; tab: AiTab; ytTab: YtTab; groupId: string | null };
 
@@ -31,6 +33,7 @@ export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [me, setMe] = useState<Me | null>(null);
   const [route, setRoute] = useState<Route>(readRoute);
+  const [theme, setTheme] = useTheme();
 
   useEffect(() => {
     const onHash = () => setRoute(readRoute());
@@ -69,7 +72,13 @@ export default function App() {
     );
   }
   if (session === undefined) return null;
-  if (!session) return <Login />;
+  if (!session)
+    return (
+      <>
+        {theme.noel && theme.snow && <Snow />}
+        <Login />
+      </>
+    );
 
   const link = (page: Route["page"], href: string, label: string) => (
     <a href={href} aria-current={route.page === page ? "page" : undefined}>
@@ -81,7 +90,9 @@ export default function App() {
     <>
       <header className="topbar">
         <div className="topbar-inner">
-          <div className="brand">TKC News</div>
+          <div className="brand">
+            {theme.noel && <span aria-hidden="true">🎄 </span>}TKC News
+          </div>
           <nav className="nav" aria-label="Trang">
             {link("feed", "#/", "Tin tức")}
             {link("sources", "#/sources", "Kênh nguồn")}
@@ -91,12 +102,26 @@ export default function App() {
             {link("settings", "#/settings", "Cài đặt")}
           </nav>
           <div className="spacer" />
+          <button
+            className="btn sm"
+            aria-pressed={theme.noel}
+            title={theme.noel ? "Tắt giao diện Noel" : "Bật giao diện Noel"}
+            onClick={() => setTheme({ noel: !theme.noel })}
+          >
+            {theme.noel ? "🎄 Noel" : "Noel"}
+          </button>
+          {theme.noel && (
+            <button className="btn sm" aria-pressed={theme.snow} title={theme.snow ? "Tắt tuyết rơi" : "Bật tuyết rơi"} onClick={() => setTheme({ snow: !theme.snow })}>
+              {theme.snow ? "❄ Tuyết" : "Tuyết"}
+            </button>
+          )}
           <span className="who">{me?.email ?? session.user.email}</span>
           <button className="btn sm" onClick={() => supabase.auth.signOut()}>
             Đăng xuất
           </button>
         </div>
       </header>
+      {theme.noel && theme.snow && <Snow />}
       {route.page === "feed" && <Feed />}
       {route.page === "sources" && <Sources />}
       {route.page === "ai" && <Ai tab={route.tab} />}
