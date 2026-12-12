@@ -514,7 +514,7 @@ function ResultsTab({
         <button
           className="btn sm danger"
           disabled={!picked.size}
-          onClick={() => confirm(`Xóa ${picked.size} kết quả đã chọn?`) && act(() => deleteResults([...picked]))}
+          onClick={() => confirm(`Xóa ${picked.size} kết quả đã chọn? (Tin nào đã ở trong nhóm thì chữ AI vẫn được giữ trong nhóm.)`) && act(() => deleteResults([...picked]))}
         >
           Xóa tin đã chọn
         </button>
@@ -606,7 +606,7 @@ function ResultsTab({
                   className="btn icon danger"
                   aria-label="Xóa"
                   title="Xóa"
-                  onClick={() => confirm("Xóa kết quả này?") && act(() => deleteResults([r.id]))}
+                  onClick={() => confirm("Xóa kết quả này? (Nếu tin đã ở trong nhóm thì chữ AI vẫn được giữ trong nhóm.)") && act(() => deleteResults([r.id]))}
                 >
                   ✕
                 </button>

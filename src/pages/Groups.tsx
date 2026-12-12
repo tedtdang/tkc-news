@@ -3,6 +3,8 @@ import { useCallback, useEffect, useId, useState, type DragEvent, type FormEvent
 const DRAG_TYPE = "application/x-tkc-group-items";
 import {
   createGroup,
+  getAiSettings,
+  listSkills,
   deleteGroup,
   listGroupItems,
   listGroups,
@@ -16,6 +18,8 @@ import {
   resultsByArticle,
   updateGroupNote,
   type AiResult,
+  type AiSettings,
+  type Skill,
   type GroupItem,
   type NewsGroup,
 } from "../lib/api";
@@ -23,6 +27,7 @@ import { formatNumber, formatTime } from "../lib/format";
 import { useSortable } from "../lib/useSortable";
 import { IconExternal } from "../components/Icons";
 import ExtLink from "../components/ExtLink";
+import { localNotReady, notifyResultsChanged, runAny } from "./Ai";
 
 export default function Groups({ groupId }: { groupId: string | null }) {
   const [groups, setGroups] = useState<NewsGroup[]>([]);
@@ -255,6 +260,46 @@ function GroupDetail({
   const [note, setNote] = useState(group.note ?? "");
   const [noteSaved, setNoteSaved] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [skillId, setSkillId] = useState("");
+  const [settings, setSettings] = useState<AiSettings | null>(null);
+  const [running, setRunning] = useState<string | null>(null);
+
+  useEffect(() => {
+    getAiSettings().then(setSettings).catch(() => {});
+    listSkills()
+      .then((s) => {
+        setSkills(s);
+        setSkillId((cur) => cur || s[0]?.id || "");
+      })
+      .catch(() => {});
+  }, []);
+
+  /** Chạy kỹ năng AI cho các tin đã chọn trong nhóm (VD để làm lại kết quả đã lỡ xóa). */
+  async function runPicked() {
+    const skill = skills.find((x) => x.id === skillId);
+    if (!skill) return;
+    const notReady = await localNotReady(settings);
+    if (notReady) return onError(notReady);
+    const list = items.filter((i) => picked.has(i.article_id));
+    let ok = 0;
+    const errs: string[] = [];
+    for (let i = 0; i < list.length; i++) {
+      setRunning(`Đang chạy “${skill.name}” ${i + 1}/${list.length}…`);
+      try {
+        const r = await runAny(settings, skill.id, { article_id: list[i].article_id });
+        if (r.error) errs.push(`${list[i].title}: ${r.error}`);
+        else ok++;
+      } catch (e) {
+        errs.push(`${list[i].title}: ${(e as Error).message}`);
+      }
+    }
+    setRunning(null);
+    notifyResultsChanged();
+    await reload();
+    if (errs.length) onError(`Xong ${ok}/${list.length} tin. Lỗi: ${errs.join("; ")}`);
+    else onInfo(`Đã chạy “${skill.name}” cho ${ok} tin. Kết quả hiện ngay dưới từng tin.`);
+  }
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -479,6 +524,29 @@ function GroupDetail({
           </button>
         </div>
       )}
+      {items.length > 0 && skills.length > 0 && (
+        <div className="row" style={{ gap: 6 }}>
+          <span className="small muted">Chạy AI cho tin đã chọn:</span>
+          <select className="select" style={{ minHeight: 36 }} aria-label="Kỹ năng AI" value={skillId} onChange={(e) => setSkillId(e.target.value)}>
+            {skills.map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.name}
+              </option>
+            ))}
+          </select>
+          <button className="btn sm green" disabled={!picked.size || !!running} onClick={runPicked}>
+            ✨ Chạy cho {picked.size} tin
+          </button>
+          <button
+            className="btn sm"
+            disabled={!!running}
+            onClick={() => setPicked(new Set(items.filter((i) => !(results.get(i.article_id) ?? []).length && !i.content).map((i) => i.article_id)))}
+          >
+            Chọn tin chưa có chữ AI ({items.filter((i) => !(results.get(i.article_id) ?? []).length && !i.content).length})
+          </button>
+          {running && <span className="small muted">{running}</span>}
+        </div>
+      )}
       {items.length > 1 && (
         <div className="small muted">Kéo tay nắm ⋮⋮ để đổi thứ tự tin, hoặc bấm “Lên đầu” / “Xuống cuối”. Trên máy tính, kéo tin thả vào tên nhóm khác ở cột trái để chuyển nhóm.</div>
       )}
@@ -574,7 +642,7 @@ function GroupDetail({
                     {it.content && (
                       <div className="edited-content">
                         <div className="output">{it.content}</div>
-                        <div className="small muted">Đã sửa {it.edited_at ? formatTime(it.edited_at) : ""}</div>
+                        <div className="small muted">{it.edited_at ? `Đã sửa ${formatTime(it.edited_at)}` : "Chữ AI được giữ lại từ kết quả đã xóa"}</div>
                       </div>
                     )}
                   </>
