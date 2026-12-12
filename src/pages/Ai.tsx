@@ -96,8 +96,8 @@ export default function Ai({ tab }: { tab: AiTab }) {
         </div>
       </div>
       <nav className="subnav" aria-label="Mục trong Xử lý AI">
-        {sub("saved", "Tin đã lưu")}
         {sub("paste", "Dán tin")}
+        {sub("saved", "Tin đã lưu")}
         {sub("results", "Kết quả")}
         {sub("skills", "Kỹ năng")}
         {sub("key", "API key")}
