@@ -287,13 +287,16 @@ export default function Feed() {
             .sort((a, b) => a.label.localeCompare(b.label, "vi", { sensitivity: "base", numeric: true }))}
           onChange={(v) => set("source", v)}
         />
-        <label className="row" style={{ gap: 6 }}>
-          <span className="muted small">Từ</span>
-          <input className="input" type="date" value={filters.from} onChange={(e) => set("from", e.target.value)} />
-        </label>
-        <label className="row" style={{ gap: 6 }}>
-          <span className="muted small">Đến</span>
-          <input className="input" type="date" value={filters.to} onChange={(e) => set("to", e.target.value)} />
+        <label className="row" style={{ gap: 6 }} title="Hiện tin từ ngày này cho đến hôm nay">
+          <span className="muted small">Từ ngày</span>
+          <input
+            className="input"
+            type="date"
+            value={filters.from}
+            max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
+            onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value, to: "" }))}
+          />
+          <span className="muted small">đến nay</span>
         </label>
         <label className="check">
           <input type="checkbox" checked={filters.media} onChange={(e) => set("media", e.target.checked)} />
